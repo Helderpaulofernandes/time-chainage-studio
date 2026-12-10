@@ -135,6 +135,24 @@ export function applyMapping(x, m, project, datasetId) {
 }
 
 export const LOCAL_FIELDS = ["id", "label", "footprint", "notes", "qty", "qty_unit", "rate", "rate_unit", "crew", "track", "col", "fin_ch0_m", "fin_ch1_m"];
+// Live counts for the mapping step ("412 activities have a start chainage"), over the activities in the chosen projects.
+// count: how many will come in with this mapping; styles: how many different styles the style field gives.
+export function mappingCounts(x, m) {
+  const look = new Lookup(x), want = new Set(m.projects || []), flt = m.filter || { source: "none" }, fv = new Set(flt.values || []);
+  const n = { tasks: 0, ch_start: 0, ch_end: 0, chainage: 0, style: 0, styles: 0, filter: 0, count: 0 }, codes = new Set();
+  for (const t of rows(x, "TASK")) {
+    if (want.size && !want.has(t.proj_id)) continue;
+    n.tasks++;
+    const a = chainageToM(look.value(t, m.ch_start), m.ch_unit) != null, b = chainageToM(look.value(t, m.ch_end), m.ch_unit) != null;
+    if (a) n.ch_start++; if (b) n.ch_end++; if (a || b) n.chainage++;
+    const sv = look.value(t, m.style); if (sv != null && String(sv).trim()) { n.style++; codes.add(String(sv).trim().toUpperCase()); }
+    if ((flt.source || "none") === "none" || !fv.size || fv.has(look.value(t, flt) || "")) n.filter++;
+  }
+  n.styles = codes.size;
+  n.count = applyMapping(x, m, { styles: [], chainage: { start_m: 0 } }, "count").activities.length;
+  return n;
+}
+
 // Re-read a newer XER with the saved mapping; match by Activity ID and keep local label / footprint / productivity settings.
 export function sync(project, x, m, datasetId) {
   const res = applyMapping(x, m, project, datasetId);

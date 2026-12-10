@@ -4,9 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Time-Chainage Studio</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="preload" href="fonts/IBMPlexSansCondensed-400-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/fonts.css">
 <link rel="stylesheet" href="css/app.css">
+<!-- View > Theme: set before the page draws, so it does not flash -->
+<script>try { const t = localStorage.getItem("tcs-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) { /* storage blocked */ }</script>
 </head>
 <body>
 <div id="app">
@@ -15,22 +17,26 @@
       <b>Time-Chainage Studio</b><img id="brand-logo" class="brand-logo" alt="" hidden><span id="proj-name"></span></div>
     <nav id="menubar" aria-label="Main menu"></nav>
   </header>
+  <div id="banner" class="banner" role="alert" hidden></div>
 
   <div id="empty" class="empty">
     <div>
-      <h1>Time–chainage display for P6</h1>
-      <p>Runs in your browser; nothing to install. Show a P6 programme against chainage for rail, road or tunnel work. Dates stay in P6. You map the fields once, then sync when P6 changes. Activities can show productivity rates, labels that follow their slope, and the footprint of the work as it moves.</p>
-      <div class="btns">
-        <button type="button" class="primary" id="e-example">Start from an example…</button>
-        <button type="button" id="e-new">New project…</button>
-        <button type="button" id="e-open">Open project…</button>
-        <button type="button" id="e-file">Open project file from my PC…</button>
+      <h1>Time–chainage charts from your P6 or MS Project programme</h1>
+      <p>Runs in your browser; nothing to install. Show your programme against chainage for rail, road or tunnel work. Dates stay in P6 or Microsoft Project: you match the fields once, then sync when the programme changes.</p>
+      <div class="paths">
+        <section class="path" aria-labelledby="e-h1"><h2 id="e-h1">Try an example</h2>
+          <p class="hint">A made-up project of your own to change freely.</p>
+          <div class="btns"><button type="button" data-example="rail-resleepering.tcs.json">Rail</button><button type="button" data-example="road-highway.tcs.json">Road</button><button type="button" data-example="tunnel-twin-tbm.tcs.json">Tunnel</button></div>
+          <p id="e-ex-msg" class="msg" role="status"></p>
+          <button type="button" class="link" id="e-example">More examples, including US units…</button></section>
+        <section class="path" aria-labelledby="e-h2"><h2 id="e-h2">Start from my programme</h2>
+          <p class="hint">A P6 export (.xer), Microsoft Project XML, an Excel workbook or a TurboChart file.</p>
+          <div class="btns"><button type="button" class="primary" id="e-import">Choose a file…</button></div></section>
+        <section class="path" aria-labelledby="e-h3"><h2 id="e-h3">Open a saved project</h2>
+          <ul id="e-recent" class="recent"></ul>
+          <div class="btns"><button type="button" id="e-file">Browse…</button></div></section>
       </div>
-      <div class="btns">
-        <button type="button" id="e-p6">Import from P6 (XER)…</button>
-        <button type="button" id="e-excel">Import Excel workbook…</button>
-        <button type="button" id="e-tc">Import TurboChart…</button>
-      </div>
+      <p class="hint">Or <button type="button" class="link" id="e-new">start a blank project</button>.</p>
     </div>
   </div>
 
@@ -40,19 +46,30 @@
         <button type="button" data-mode="select" aria-pressed="true" title="Select and drag (V)">Select</button>
         <button type="button" data-mode="draw" aria-pressed="false" title="Draw an activity (D)">Draw activity</button>
       </div>
+      <label class="inline" for="draw-style" title="The style a new activity gets when you draw it. Automatic: a line for a drag, a block for a click.">Style <select id="draw-style"></select></label>
       <div class="seg"><button type="button" id="b-undo" title="Undo (Ctrl+Z)">Undo</button><button type="button" id="b-redo" title="Redo (Ctrl+Y)">Redo</button></div>
-      <div class="seg"><button type="button" id="b-zout" title="Zoom time out">Time −</button><button type="button" id="b-zin" title="Zoom time in">Time +</button><button type="button" id="b-fit" title="Fit the period to the window">Fit</button></div>
+      <div class="seg zoom" role="group" aria-label="Zoom time"><span class="seg-lbl" aria-hidden="true">Zoom time</span><button type="button" id="b-zout" title="Zoom time out (Ctrl+−)" aria-label="Zoom time out">−</button><button type="button" id="b-zin" title="Zoom time in (Ctrl+=)" aria-label="Zoom time in">+</button></div>
+      <div class="seg zoom" role="group" aria-label="Zoom chainage"><span class="seg-lbl" aria-hidden="true">Zoom chainage</span><button type="button" id="b-xout" title="Zoom chainage out" aria-label="Zoom chainage out">−</button><button type="button" id="b-xin" title="Zoom chainage in" aria-label="Zoom chainage in">+</button></div>
+      <div class="seg split" id="fit-wrap"><button type="button" id="b-fit" title="Fit the whole period and chainage to the window">Fit</button><button type="button" id="b-fit-more" aria-label="More ways to fit" aria-haspopup="menu" aria-expanded="false">▾</button>
+        <div class="menu-list pop" id="fit-menu" role="menu" aria-label="Fit" hidden><button type="button" role="menuitem" data-fit="time"><span></span><span>Fit time</span><kbd></kbd></button><button type="button" role="menuitem" data-fit="chainage"><span></span><span>Fit chainage</span><kbd></kbd></button></div></div>
+      <label class="inline" for="t-scale" title="How much time the screen shows. It is kept in this browser only and is not saved in the project.">Timescale <select id="t-scale"></select></label>
+      <label class="inline" for="ppd" id="ppd-wrap" title="Time zoom on screen, in pixels per day" hidden>px/day <input id="ppd" type="number" step="0.1" min="0.05"></label>
       <button type="button" id="b-play" title="Play the programme as if it is happening">&#9654; Play</button>
-      <label class="inline" for="ppd">px/day <input id="ppd" type="number" step="0.1" min="0.05"></label>
-      <label class="inline" for="ds-main">Show <select id="ds-main"></select></label>
-      <label class="inline" for="ds-cmp">Compare with <select id="ds-cmp"></select></label>
-      <div class="seg right" id="viewtabs"><button type="button" data-view="chart" aria-pressed="true">Chart</button><button type="button" data-view="page" aria-pressed="false">Page layout</button></div>
+      <label class="inline" for="view-pick">View <select id="view-pick"></select></label>
+      <span id="view-crop" class="tag crop" title="The chart shows part of the project. The project itself is not changed." hidden>Cropped</span>
+      <button type="button" id="view-whole" class="small" hidden>Show whole project</button>
+      <label class="inline" for="ds-main" title="A version of the programme, such as Current or Baseline">Data set: <select id="ds-main"></select></label>
+      <label class="inline" for="ds-cmp" title="Another data set, drawn behind the first so you can compare them">Compare with: <select id="ds-cmp"></select></label>
+      <button type="button" id="b-panel" class="right" aria-controls="side-panel" aria-expanded="true" title="Show or hide the side panel (Ctrl+B)">Panel</button>
+      <div class="seg" id="viewtabs"><button type="button" data-view="chart" aria-pressed="true">Chart</button><button type="button" data-view="page" aria-pressed="false">Page layout</button></div>
     </div>
 
     <div class="main">
       <section id="chart-view">
         <div id="corridor-wrap" hidden><svg id="corridor" role="img" aria-label="Corridor view: crews moving along the corridor"></svg></div>
-        <div id="chart-scroll"><svg id="chart" role="img" aria-label="Time chainage chart"></svg></div>
+        <div id="chart-scroll"><svg id="chart" role="application" tabindex="0" aria-label="Time chainage chart" aria-describedby="chart-keys"></svg></div>
+        <p id="chart-keys" class="sr-only">Press ] or [ to go to the next or previous activity. Arrow keys move the selected activity: left and right along the chainage, up and down by a day. Hold Shift for a bigger step. Enter opens its properties.</p>
+        <p id="chart-live" class="sr-only" role="status" aria-live="polite"></p>
         <div id="playbar" class="playbar" hidden>
           <button type="button" id="pb-play" class="primary" title="Play or pause (Space)">Play</button>
           <button type="button" id="pb-start" title="Back to the start">|&lt;</button>
@@ -63,38 +80,47 @@
             <option value="14">2 weeks per second</option><option value="30">1 month per second</option><option value="91">3 months per second</option></select></label>
           <label class="chk" for="pb-follow"><input type="checkbox" id="pb-follow" checked> Follow</label>
           <label class="chk" for="pb-loop"><input type="checkbox" id="pb-loop"> Loop</label>
-          <label class="chk" for="pb-header" title="Show the sections and location rows above the chart during playback and in videos"><input type="checkbox" id="pb-header" checked> Chart header</label>
           <span id="pb-active" class="pb-active"></span>
           <div class="seg" id="pb-mode" role="group" aria-label="Show">
             <button type="button" data-show="chart" title="Time–chainage chart only">Chart</button><button type="button" data-show="corridor" title="Crews on the corridor only">Corridor</button><button type="button" data-show="both" title="Corridor above the chart">Both</button></div>
-          <button type="button" id="pb-cor" title="Lanes, track stages, look-ahead and stand-downs">Corridor…</button>
-          <button type="button" id="pb-frame" title="Save this moment as a picture">Save frame</button>
-          <button type="button" id="pb-video" title="Export the playback as an MP4 video">Export video…</button>
+          <div class="pb-more"><button type="button" id="pb-more" aria-haspopup="menu" aria-expanded="false" aria-controls="pb-menu">More ▾</button>
+            <div class="menu-list pop up" id="pb-menu" role="menu" aria-label="More playback settings" hidden>
+              <button type="button" role="menuitemcheckbox" aria-checked="true" id="pb-header" title="Show the sections and location rows above the chart during playback and in videos"><span class="chk-mark" aria-hidden="true">✓</span><span>Chart header</span><kbd></kbd></button>
+              <button type="button" role="menuitem" id="pb-cor" title="Lanes, track stages, look-ahead and stand-downs"><span></span><span>Corridor settings…</span><kbd></kbd></button>
+              <button type="button" role="menuitem" id="pb-frame" title="Save this moment as a picture"><span></span><span>Save frame</span><kbd></kbd></button>
+              <button type="button" role="menuitem" id="pb-video" title="Export the playback as an MP4 video"><span></span><span>Export video…</span><kbd></kbd></button></div></div>
           <button type="button" id="pb-close" title="Stop playback (Esc)">Close</button>
         </div>
       </section>
       <section id="page-view" hidden>
-        <div id="page-canvas"></div>
+        <div id="page-canvas" tabindex="0" role="application" aria-label="Page sheet" aria-describedby="page-keys"></div>
+        <p id="page-keys" class="sr-only">Click a block to select it, or press ] or [ to go to the next or previous block. Arrow keys move the selected block; hold Shift for a bigger step. Delete removes it. Esc clears the selection.</p>
+        <p id="page-live" class="sr-only" role="status" aria-live="polite"></p>
         <aside id="page-side"></aside>
       </section>
-      <aside class="panel">
-        <div class="ptabs" id="ptabs" role="tablist">
-          <button type="button" data-tab="props" aria-selected="true">Properties</button>
-          <button type="button" data-tab="acts" aria-selected="false">Activities</button>
-          <button type="button" data-tab="styles" aria-selected="false">Styles</button>
-          <button type="button" data-tab="locs" aria-selected="false">Locations</button>
-          <button type="button" data-tab="mks" aria-selected="false">Markers</button>
-          <button type="button" data-tab="ds" aria-selected="false">Data sets</button>
+      <aside class="panel" id="side-panel" aria-label="Side panel">
+        <div class="panel-grip" id="panel-grip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Width of the side panel. Drag, or use the left and right arrow keys."></div>
+        <div class="panel-head">
+          <div class="ptabs" id="ptabs" role="tablist" aria-label="Side panel">
+            <button type="button" role="tab" id="tab-props" data-tab="props" aria-controls="panel-body" aria-selected="true" tabindex="0">Properties</button>
+            <button type="button" role="tab" id="tab-acts" data-tab="acts" aria-controls="panel-body" aria-selected="false" tabindex="-1">Activities</button>
+            <button type="button" role="tab" id="tab-styles" data-tab="styles" aria-controls="panel-body" aria-selected="false" tabindex="-1">Styles</button>
+            <button type="button" role="tab" id="tab-locs" data-tab="locs" aria-controls="panel-body" aria-selected="false" tabindex="-1">Locations</button>
+            <button type="button" role="tab" id="tab-mks" data-tab="mks" aria-controls="panel-body" aria-selected="false" tabindex="-1">Markers</button>
+            <button type="button" role="tab" id="tab-ds" data-tab="ds" aria-controls="panel-body" aria-selected="false" tabindex="-1">Data sets</button>
+          </div>
+          <button type="button" id="panel-hide" class="x" aria-label="Hide the side panel" title="Hide the side panel (Ctrl+B)">×</button>
         </div>
-        <div id="panel-body"></div>
+        <div id="panel-body" role="tabpanel" aria-labelledby="tab-props" tabindex="0"></div>
       </aside>
     </div>
   </div>
 
-  <footer class="statusbar"><span id="st-cursor"></span><span id="st-count"></span><span id="st-save"></span><span id="st-file"></span></footer>
+  <footer class="statusbar"><span id="st-mode" class="st-mode" hidden>Drawing: drag from the start to the finish. A click adds a 7-day block. Press V or Esc to stop.
+    <label class="chk" for="draw-once"><input type="checkbox" id="draw-once"> Return to Select after drawing</label></span><span id="st-cursor"></span><span id="st-scale"></span><span id="st-count"></span><span id="st-save"></span><span id="st-file"></span></footer>
 </div>
 <div id="print-root"></div>
-<div id="toast" class="toast" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <!-- Excel reading (SheetJS) and zip access for the drawn shapes in a workbook (JSZip) -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>

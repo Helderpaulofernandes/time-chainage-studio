@@ -2,8 +2,9 @@
 import { renderChart, renderLegend, geometry, PAPER, FONT as CHART_FONT } from "./render.js";
 import { rowsOf } from "./extras.js";
 import { esc, h, $, $$, download, niceDate, tms, clamp, uid, chToM, mToCh, lenFmt, DAY, MON } from "./util.js";
-import { readImage } from "./dialogs.js";
+import { readImage, modal } from "./dialogs.js";
 import { logoSvg, logoWidth } from "./brand.js";
+import { TEXT_SIZES, PAGE_TEMPLATES, templateName, layoutList, addLayout, switchLayout, removeLayout, uniqueLayoutName, freeSpot, nudgeBlock } from "./core/model.js";
 
 export const PAPERS = { A4: [297, 210], A3: [420, 297], A2: [594, 420], A1: [841, 594], A0: [1189, 841], Letter: [279, 216], Ledger: [432, 279], "ANSI D": [864, 559] };
 const UNITS_PER_MM = 3.5; // drawing units per millimetre inside placed blocks (sets text size on paper)
@@ -14,10 +15,18 @@ export function paperSize(pg) {
   return pg.orientation === "portrait" ? [Math.min(a, b), Math.max(a, b)] : [Math.max(a, b), Math.min(a, b)];
 }
 
-function fillText(t, p) {
+// Fields that page text (text and title blocks, chart captions) can show: [token, name]. Typing "{" lists them.
+export const PAGE_FIELDS = [["{title}", "Title"], ["{subtitle}", "Subtitle"], ["{project}", "Project name"], ["{company}", "Company (brand name)"],
+  ["{client}", "Client"], ["{contract}", "Contract"], ["{revision}", "Revision"], ["{author}", "Prepared by"], ["{date}", "Today's date"],
+  ["{dataset}", "Data set shown"], ["{scale}", "Chart scale"]];
+const FIELD_VALUE = {
+  title: (p, m) => m.title || p.name, subtitle: (p, m) => m.subtitle, project: p => p.name, company: p => (p.brand && p.brand.name) || "",
+  client: (p, m) => m.client, contract: (p, m) => m.contract, revision: (p, m) => m.revision, author: (p, m) => m.author, date: () => niceDate(Date.now()),
+  dataset: p => (p.datasets.find(d => d.id === p.view.main_dataset) || {}).name, scale: p => chartScale(p),
+};
+export function fillText(t, p) {
   const m = p.meta || {};
-  return String(t || "").replace(/\{(\w+)\}/g, (x, k) => ({ title: m.title || p.name, subtitle: m.subtitle, client: m.client, contract: m.contract, revision: m.revision,
-    author: m.author, date: niceDate(Date.now()), project: p.name, company: (p.brand && p.brand.name) || "", dataset: (p.datasets.find(d => d.id === p.view.main_dataset) || {}).name, scale: chartScale(p) }[k] ?? x));
+  return String(t || "").replace(/\{(\w+)\}/g, (x, k) => (FIELD_VALUE[k] ? FIELD_VALUE[k](p, m) ?? "" : x));
 }
 
 // Full page as SVG in millimetres.
@@ -32,7 +41,7 @@ export function renderPage(p, { selected = null, forPrint = false } = {}) {
     const U = UNITS_PER_MM, iw = w * U, ih = hh * U;
     o += `<g data-block="${b.id}">`;
     if (b.kind === "chart") {
-      const { svg } = renderChart(chartProject(p, b), { width: iw - 8, height: ih - 8, compact: iw < 1400 });
+      const { svg } = renderChart(chartProject(p, b), { width: iw - 8, height: ih - 8, compact: iw < 1400, textScale: pg.text_scale || 1 });
       if (b.caption) o += `<text x="${x + 2}" y="${y + 4}" font-size="3" font-weight="700" fill="#18262B">${esc(fillText(b.caption, p))}</text>`;
       o += `<svg x="${x + 1}" y="${y + 1}" width="${w - 2}" height="${hh - 2}" viewBox="0 0 ${iw - 8} ${ih - 8}" preserveAspectRatio="xMidYMid meet">${svg}</svg>`;
     } else if (b.kind === "legend") {
@@ -46,7 +55,7 @@ export function renderPage(p, { selected = null, forPrint = false } = {}) {
       if (b.data) o += `<image href="${b.data}" x="${x + 1}" y="${y + 1}" width="${w - 2}" height="${hh - 2}" preserveAspectRatio="xMidYMid meet"/>`;
       else if (!forPrint) o += `<text x="${x + w / 2}" y="${y + hh / 2}" font-size="3" text-anchor="middle" fill="#9AA5A8">Choose an image in the panel</text>`;
     } else if (b.kind === "titleblock") {
-      const m = p.meta, cells = [["Project", m.title || p.name], ["Client", m.client], ["Contract", m.contract], ["Option", (p.datasets.find(d => d.id === p.view.main_dataset) || {}).name],
+      const m = p.meta, cells = [["Project", m.title || p.name], ["Client", m.client], ["Contract", m.contract], ["Data set", (p.datasets.find(d => d.id === p.view.main_dataset) || {}).name],
         ["Revision", m.revision], ["Prepared by", m.author], ["Date", niceDate(Date.now())], ["Scale", chartScale(p) || `${pg.paper} ${pg.orientation}`]];
       // the brand logo takes a cell on the left of the title block
       const lw = p.brand && p.brand.logo ? Math.min(w * 0.3, logoWidth(p.brand, hh - 3) + 3) : 0;
@@ -164,26 +173,111 @@ export function pageView(app) {
   }
   function zoomBy(f, e) { const z = clamp(zoom * f, 0.25, 10); if (z === zoom) return; zoom = z; size(e || null); }
   function fit() { zoom = 1; size(); }
+  const say = t => { const l = $("#page-live"); if (l) l.textContent = t; const st = $("#st-cursor"); if (st) st.textContent = t; };
+  const where = b => `${blockName(b)}: left ${+(b.x * 100).toFixed(1)}%, top ${+(b.y * 100).toFixed(1)}%`;
+  // ---- named layouts
+  function showLayout(id) {
+    const l = layoutList(app.p).find(x => x.id === id); if (!l || l.id === app.p.page.id) return;
+    app.commit(`Show layout ${l.name}`); switchLayout(app.p, id); sel = null; app.changed(false); draw();
+  }
+  function newLayout() {
+    const opts = [...Object.keys(PAGE_TEMPLATES).map(k => [k, templateName(k, app.p), PAGE_TEMPLATES[k].hint]),
+      ["copy", `A copy of "${app.p.page.name}"`, "The same paper, blocks and settings as the layout shown now."]];
+    const defName = k => uniqueLayoutName(app.p, k === "copy" ? `${app.p.page.name} copy` : templateName(k, app.p));
+    let pick = "a3";
+    const name = h("input", { id: "nl-name", value: defName(pick) });
+    modal({ title: "New page layout", body: box => box.append(
+      h("fieldset", {}, h("legend", {}, "Start from"), ...opts.map(([k, t, hint]) => h("div", {},
+        h("label", { class: "chk" }, h("input", { type: "radio", name: "nl-from", value: k, checked: k === pick, onchange: () => {
+          if (name.value.trim() === defName(pick) || !name.value.trim()) name.value = defName(k); pick = k; } }), " " + t),
+        h("p", { class: "hint", style: "margin-left:22px" }, hint)))),
+      lbl("Name", name)),
+    buttons: [{ label: "Cancel" }, { label: "Create", primary: true, onClick: ({ close }) => {
+      app.commit("New layout"); const l = addLayout(app.p, pick === "copy" ? { copy: true, name: name.value.trim() } : { template: pick, name: name.value.trim() });
+      sel = null; close(); app.changed(false); draw(); app.toast(`Added the layout "${l.name}". It is the one shown now.`, { undo: true });
+    } }] });
+  }
+  function renameLayout() {
+    const pg = app.p.page, name = h("input", { id: "rl-name", value: pg.name || "" });
+    modal({ title: "Rename layout", body: box => box.append(lbl("Name", name)), buttons: [{ label: "Cancel" }, { label: "Save", primary: true, onClick: ({ close, setMsg }) => {
+      const v = name.value.trim(); if (!v) return setMsg("Type a name.", "err");
+      if (v !== pg.name) { app.commit("Rename layout"); pg.name = uniqueLayoutName(app.p, v, pg.id); app.changed(false); draw(); }
+      close();
+    } }] });
+  }
+  function deleteLayout() {
+    const pg = app.p.page; if (layoutList(app.p).length < 2) return;
+    app.commit(`Delete layout ${pg.name}`); removeLayout(app.p, pg.id); sel = null; app.changed(false); draw();
+    app.toast(`Deleted the layout "${pg.name}". Now showing "${app.p.page.name}".`, { undo: true });
+  }
+  // ---- blocks: add in the next free space, delete, and move with the keys
+  function addBlock(k) {
+    const pg = app.p.page, [w, hh] = ADD_SIZE[k], spot = freeSpot(pg.blocks, w, hh);
+    app.commit(`Add ${KIND_NAMES[k].toLowerCase()}`);
+    const nb = { id: uid("b"), kind: k, ...spot, text: k === "text" ? "Text" : "", font_size: k === "summary" ? 9 : 11, border: true, ...(k === "calendar" ? { months: 3 } : {}) };
+    delete nb.overlap; pg.blocks.push(nb); sel = nb.id; app.changed(false); draw();
+    if (spot.overlap) app.toast(`There was no free space, so the new ${KIND_NAMES[k].toLowerCase()} overlaps another block. Drag it, or select it and use the arrow keys.`);
+    else say(`Added ${where(nb)}`);
+  }
+  function delBlock(b) {
+    const pg = app.p.page; app.commit(`Delete ${blockName(b)}`);
+    pg.blocks = pg.blocks.filter(x => x !== b); sel = null; app.changed(false); draw();
+    app.toast(`Deleted ${blockName(b)}.`, { undo: true });
+  }
+  let nudge = null;
+  const canvas = $("#page-canvas");
+  canvas.addEventListener("keydown", e => {
+    if (!app.p || app.view !== "page" || e.ctrlKey || e.metaKey || e.altKey) return;
+    const pg = app.p.page, b = pg.blocks.find(x => x.id === sel), done = () => { e.preventDefault(); e.stopPropagation(); };
+    if (e.key === "]" || e.key === "[") { // next or previous block
+      if (!pg.blocks.length) return say("This sheet has no blocks.");
+      const i = pg.blocks.indexOf(b), n = pg.blocks.length, nb = pg.blocks[i < 0 ? (e.key === "]" ? 0 : n - 1) : (i + (e.key === "]" ? 1 : n - 1)) % n];
+      done(); sel = nb.id; draw(); say(where(nb)); return;
+    }
+    if (!b) return; // with no block selected the arrow keys scroll the sheet
+    if (e.key === "Escape") { done(); sel = null; draw(); say("No block selected."); return; }
+    if (e.key === "Delete" || e.key === "Backspace") { done(); delBlock(b); return; }
+    if (e.key === "Enter") { done(); $("#pg-blk-first")?.focus(); return; }
+    const step = e.shiftKey ? 0.05 : 0.005, d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+    if (!d) return;
+    done();
+    if (!nudgeBlock({ ...b }, ...d)) return say(`${blockName(b)} is at the edge of the sheet.`);
+    if (!nudge || nudge.id !== b.id || nudge.top !== app.undoS.at(-1)) { app.commit(`Move ${blockName(b)}`); nudge = { id: b.id }; }
+    clearTimeout(nudge.t); nudge.t = setTimeout(() => (nudge = null), 1500);
+    nudgeBlock(b, ...d); nudge.top = app.undoS.at(-1); app.changed(false); draw(); say(where(b));
+  });
   function side() {
     const pg = app.p.page, panel = $("#page-side"); panel.innerHTML = "";
     const set = (k, v) => { app.commit(); pg[k] = v; app.changed(false); draw(); };
+    const all = layoutList(app.p), pick = selKV(all.map(l => [l.id, l.name || "Sheet"]), pg.id, id => showLayout(id));
+    pick.setAttribute("aria-label", "Layout shown");
+    panel.append(h("h3", {}, "Layout"),
+      h("div", { class: "btns" }, pick,
+        h("button", { type: "button", onclick: newLayout }, "New layout…"),
+        h("button", { type: "button", onclick: renameLayout }, "Rename…"),
+        h("button", { type: "button", class: "danger", disabled: all.length < 2, title: all.length < 2 ? "A project keeps at least one layout" : null, onclick: deleteLayout }, "Delete")),
+      h("p", { class: "hint" }, all.length > 1 ? "Each layout is its own sheet with its own paper and blocks. Print and export use the one shown."
+        : "Add a layout to keep more than one sheet, for example an A1 client issue and an A3 weekly update."));
     panel.append(h("h3", {}, "Page setup"),
       lbl("Paper", selEl(Object.keys(PAPERS), pg.paper, v => set("paper", v))),
       lbl("Orientation", selEl(["landscape", "portrait"], pg.orientation, v => set("orientation", v))),
-      h("div", { class: "row2" }, ...["top", "right", "bottom", "left"].map(k => lbl(`Margin ${k} (mm)`, numEl(pg.margins_mm[k], v => { app.commit(); pg.margins_mm[k] = v; app.changed(false); draw(); })))));
+      h("div", { class: "row2" }, ...["top", "right", "bottom", "left"].map(k => lbl(`Margin ${k} (mm)`, numEl(pg.margins_mm[k], v => { app.commit(); pg.margins_mm[k] = v; app.changed(false); draw(); })))),
+      lbl("Chart text size", selKV(TEXT_SIZES, String(pg.text_scale || 1), v => set("text_scale", +v))),
+      h("p", { class: "hint" }, "Makes all text in the chart blocks bigger. Use 125% or more if the sheet will be printed smaller, for example A3 on A4."));
     const b = pg.blocks.find(x => x.id === sel);
     panel.append(h("h3", {}, b ? `Block: ${blockName(b)}` : "Blocks"));
-    if (!b) panel.append(h("p", { class: "hint" }, "Click a block on the page to move it, resize it from its corner, or edit it here. Text blocks accept {title}, {subtitle}, {client}, {contract}, {revision}, {author}, {date}, {dataset}."));
+    if (!b) panel.append(h("p", { class: "hint" }, "Click a block on the page to move it, resize it from its corner, or edit it here. With the sheet selected, ] and [ pick the next or previous block, the arrow keys move it and Delete removes it. In text, type { to add a field such as the title, date or scale."));
     if (b) {
       const upd = (k, v) => { app.commit(); b[k] = v; app.changed(false); draw(); };
+      const left = numEl(+(b.x * 100).toFixed(1), v => upd("x", clamp(v / 100, 0, 1))); left.id = "pg-blk-first";
       panel.append(h("div", { class: "row2" },
-        lbl("Left (%)", numEl(+(b.x * 100).toFixed(1), v => upd("x", clamp(v / 100, 0, 1)))), lbl("Top (%)", numEl(+(b.y * 100).toFixed(1), v => upd("y", clamp(v / 100, 0, 1)))),
+        lbl("Left (%)", left), lbl("Top (%)", numEl(+(b.y * 100).toFixed(1), v => upd("y", clamp(v / 100, 0, 1)))),
         lbl("Width (%)", numEl(+(b.w * 100).toFixed(1), v => upd("w", clamp(v / 100, 0.02, 1)))), lbl("Height (%)", numEl(+(b.h * 100).toFixed(1), v => upd("h", clamp(v / 100, 0.02, 1))))),
         h("label", { class: "chk" }, h("input", { type: "checkbox", checked: !!b.border, onchange: e => upd("border", e.target.checked) }), " Border"));
       panel.append(lbl("Name", h("input", { value: b.title || "", placeholder: KIND_NAMES[b.kind] || b.kind, onchange: e => upd("title", e.target.value) })));
       if (b.kind === "text") panel.append(h("label", { class: "chk" }, h("input", { type: "checkbox", checked: b.show_title !== false, onchange: e => upd("show_title", e.target.checked) }), " Show the name as a heading in the block"));
       if (b.kind === "text" || b.kind === "title") {
-        panel.append(lbl("Text", h("textarea", { rows: 8, onchange: e => upd("text", e.target.value) }, b.text || "")),
+        panel.append(lbl("Text", fieldBox("textarea", { rows: 8, id: "pg-text" }, b.text || "", v => upd("text", v))),
           h("div", { class: "row2" }, lbl("Font size (pt)", numEl(b.font_size || 12, v => upd("font_size", v))), h("label", { class: "chk" }, h("input", { type: "checkbox", checked: !!b.bold, onchange: e => upd("bold", e.target.checked) }), " Bold")),
           h("label", { class: "chk" }, h("input", { type: "checkbox", checked: !!b.shrink, onchange: e => upd("shrink", e.target.checked) }), " Shrink text to fit the block"));
         const pg2 = app.p.page, [W2, H2] = paperSize(pg2), mg = pg2.margins_mm;
@@ -194,13 +288,14 @@ export function pageView(app) {
       }
       if (b.kind === "legend") panel.append(lbl("Text size", numEl(b.font_size || 11, v => upd("font_size", v))));
       if (b.kind === "chart") {
-        const p = app.p;
-        panel.append(h("p", { class: "hint" }, "Each chart block can show its own stretch and option, so one sheet can hold the whole scope and regional close-ups."),
-          h("div", { class: "row2" }, lbl("From (blank = project start)", h("input", { value: b.ch_from == null ? "" : mToCh(p, b.ch_from), onchange: e => upd("ch_from", e.target.value === "" ? null : chToM(p, e.target.value)) })),
-            lbl("To (blank = project end)", h("input", { value: b.ch_to == null ? "" : mToCh(p, b.ch_to), onchange: e => upd("ch_to", e.target.value === "" ? null : chToM(p, e.target.value)) }))),
-          lbl("Saved view", selKV([["", "None (use the settings here)"], ...(p.views || []).map(v => [v.id, v.name])], b.view_id || "", v => upd("view_id", v || null))),
-          lbl("Option shown", selKV([["", "The one on screen"], ...p.datasets.map(d => [d.id, d.name])], b.dataset || "", v => upd("dataset", v || null))),
-          lbl("Caption", h("input", { value: b.caption || "", placeholder: "e.g. Northern region", onchange: e => upd("caption", e.target.value) })),
+        const p = app.p, vw = b.view_id ? (p.views || []).find(v => v.id === b.view_id) : null;
+        panel.append(h("p", { class: "hint" }, "Each chart block can show its own stretch and data set, so one sheet can hold the whole scope and regional close-ups."),
+          lbl("Saved view", selKV([["", "None (set the stretch here)"], ...(p.views || []).map(v => [v.id, v.name])], vw ? b.view_id : "", v => upd("view_id", v || null))),
+          h("div", { class: "row2" }, lbl("From (blank = project start)", h("input", { value: b.ch_from == null ? "" : mToCh(p, b.ch_from), disabled: !!vw, onchange: e => upd("ch_from", e.target.value === "" ? null : chToM(p, e.target.value)) })),
+            lbl("To (blank = project end)", h("input", { value: b.ch_to == null ? "" : mToCh(p, b.ch_to), disabled: !!vw, onchange: e => upd("ch_to", e.target.value === "" ? null : chToM(p, e.target.value)) }))),
+          vw ? h("p", { class: "hint" }, `The saved view "${vw.name}" sets the stretch and dates. Choose None to set From and To here.`) : null,
+          lbl("Data set shown", selKV([["", "The one on screen"], ...p.datasets.map(d => [d.id, d.name])], b.dataset || "", v => upd("dataset", v || null))),
+          lbl("Caption", fieldBox("input", { id: "pg-caption", placeholder: "e.g. Northern region" }, b.caption || "", v => upd("caption", v))),
           h("label", { class: "chk" }, h("input", { type: "checkbox", checked: !!b.no_bands, onchange: e => upd("no_bands", e.target.checked) }), " Leave out the bands"),
           h("label", { class: "chk" }, h("input", { type: "checkbox", checked: !!b.no_side, onchange: e => upd("no_side", e.target.checked) }), " Leave out side columns and the resource panel"));
       }
@@ -217,11 +312,12 @@ export function pageView(app) {
       }
       if (b.kind === "image") panel.append(h("label", { class: "chk" }, h("input", { type: "checkbox", checked: !!b.brand_logo, onchange: e => upd("brand_logo", e.target.checked) }), " Use the project's brand logo (changes with the branding)"));
       if (b.kind === "image" && !b.brand_logo) panel.append(lbl("Image (logo, key plan…)", h("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp,image/svg+xml",
-        onchange: async e => { try { const im = await readImage(e.target.files[0]); upd("data", im.data); } catch (err) { app.toast(err.message); } } })));
-      panel.append(h("div", { class: "btns" }, h("button", { type: "button", class: "danger", onclick: () => { app.commit(); pg.blocks = pg.blocks.filter(x => x !== b); sel = null; app.changed(false); draw(); } }, "Delete block")));
+        onchange: async e => { try { const im = await readImage(e.target.files[0]); upd("data", im.data); } catch (err) { app.toast(err.message, { kind: "err" }); } } })));
+      panel.append(h("div", { class: "btns" }, h("button", { type: "button", class: "danger", onclick: () => delBlock(b) }, "Delete block")));
     }
-    panel.append(h("div", { class: "btns" },
-      ...["text", "image", "legend", "titleblock", "chart", "summary", "calendar"].map(k => h("button", { type: "button", onclick: () => { app.commit(); const nb = { id: uid("b"), kind: k, x: .3, y: .3, w: .25, h: .15, text: k === "text" ? "Text" : "", font_size: 11, border: true }; pg.blocks.push(nb); sel = nb.id; app.changed(false); draw(); } }, `Add ${k}`))));
+    panel.append(h("h3", {}, "Add a block"), h("div", { class: "btns" },
+      ...Object.keys(ADD_SIZE).map(k => h("button", { type: "button", onclick: () => addBlock(k) }, `Add ${KIND_NAMES[k].toLowerCase()}`))),
+      h("p", { class: "hint" }, "A new block goes in the first free space on the sheet."));
     panel.append(h("h3", {}, "Output"), h("div", { class: "btns" },
       h("button", { type: "button", class: "primary", onclick: () => printPage(app.p) }, "Print…"),
       h("button", { type: "button", onclick: () => download(`${slug(app.p.name)}.svg`, renderPage(app.p, { forPrint: true }), "image/svg+xml") }, "Export SVG"),
@@ -231,6 +327,7 @@ export function pageView(app) {
   function pt(e) { const svg = $("#page-canvas svg"), r = svg.getBoundingClientRect(), [W, H] = paperSize(app.p.page); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
   root.addEventListener("pointerdown", e => {
     const rs = e.target.closest("[data-resize]"), bl = e.target.closest("[data-block]");
+    if (e.target.closest("#page-canvas")) canvas.focus({ preventScroll: true }); // so the arrow keys and Delete act on the sheet
     if (!rs && !bl) { if (e.target.closest("#page-canvas")) { sel = null; draw(); } return; }
     const id = (rs || bl).dataset.resize || (rs || bl).dataset.block, b = app.p.page.blocks.find(x => x.id === id);
     sel = id; drag = { b, mode: rs ? "size" : "move", p0: pt(e), orig: { ...b }, snap: app.snap() };
@@ -254,6 +351,55 @@ export function pageView(app) {
   });
   root.addEventListener("pointerup", () => { if (drag) { app.pushUndo(drag.snap); drag = null; app.changed(false); draw(); } });
   return { draw, zoomBy, fit };
+}
+
+// Starting size of each kind of new block (fractions of the printable area), in the order of the Add buttons
+const ADD_SIZE = { text: [0.2, 0.12], title: [0.4, 0.07], image: [0.12, 0.12], legend: [0.17, 0.3], titleblock: [0.28, 0.08], chart: [0.4, 0.4], summary: [0.18, 0.16], calendar: [0.21, 0.24] };
+
+// A text box (or text area) with a list of page fields. Typing "{" opens the list and the letters after it narrow
+// it; Up and Down pick, Enter or Tab puts the field in, Esc closes the list. "Insert field ▾" opens the whole list.
+// Focus stays in the box all the time, so the box saves as usual when it loses focus.
+let fieldSeq = 0;
+function fieldBox(tag, attrs, value, on) {
+  const el = h(tag, { ...attrs, onchange: e => on(e.target.value) }, tag === "textarea" ? value : null);
+  if (tag !== "textarea") el.value = value;
+  const lid = `pf-list-${++fieldSeq}`, list = h("div", { class: "menu-list pop fieldpick", id: lid, role: "listbox", "aria-label": "Fields", hidden: true });
+  el.setAttribute("aria-autocomplete", "list"); el.setAttribute("aria-controls", lid); el.setAttribute("aria-expanded", "false");
+  let from = null, items = [], cur = 0; // from: where the "{" is, or -1 when opened with the button
+  const close = () => { list.hidden = true; from = null; el.setAttribute("aria-expanded", "false"); el.removeAttribute("aria-activedescendant"); };
+  const mark = i => { cur = i; items.forEach((it, j) => it.setAttribute("aria-selected", j === i)); if (items[i]) { el.setAttribute("aria-activedescendant", items[i].id); items[i].scrollIntoView({ block: "nearest" }); } };
+  const fill = () => {
+    const q = from >= 0 ? el.value.slice(from + 1, el.selectionStart).toLowerCase() : "";
+    if (from >= 0 && (el.selectionStart <= from || !/^\w*$/.test(q))) return close();
+    const shown = PAGE_FIELDS.filter(([tok, name]) => !q || tok.slice(1).startsWith(q) || name.toLowerCase().includes(q));
+    if (!shown.length) return close();
+    list.innerHTML = ""; items = shown.map(([tok, name], i) => h("div", { class: "opt", role: "option", id: `${lid}-${i}`, "data-tok": tok,
+      onpointerdown: e => { e.preventDefault(); put(tok); } }, h("span"), h("span", {}, name), h("kbd", {}, tok)));
+    list.append(...items); list.hidden = false; el.setAttribute("aria-expanded", "true"); mark(0);
+  };
+  const put = tok => {
+    const at = el.selectionStart, a = from >= 0 ? el.value.slice(0, from) : el.value.slice(0, at), b = el.value.slice(at);
+    el.value = a + tok + b; const caret = a.length + tok.length; close(); on(el.value);
+    // the panel is drawn again after a change, so find the box again by its id
+    setTimeout(() => { const x = attrs.id && document.getElementById(attrs.id); if (x) { x.focus(); x.setSelectionRange(caret, caret); } }, 0);
+  };
+  el.addEventListener("input", e => {
+    const i = el.selectionStart;
+    if (e.data === "{" && el.value[i - 1] === "{") { from = i - 1; fill(); } else if (from === -1) close(); else if (from != null) fill();
+  });
+  el.addEventListener("keydown", e => {
+    if (list.hidden) return;
+    const n = items.length;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); mark((cur + (e.key === "ArrowDown" ? 1 : n - 1)) % n); }
+    else if (e.key === "Home" || e.key === "End") { e.preventDefault(); mark(e.key === "Home" ? 0 : n - 1); }
+    else if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); put(items[cur].dataset.tok); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+  });
+  el.addEventListener("blur", close);
+  el.addEventListener("click", () => from != null && fill());
+  const btn = h("button", { type: "button", class: "small", title: "Add a field such as the title, date or scale", onpointerdown: e => e.preventDefault(),
+    onclick: () => { el.focus(); from = -1; fill(); } }, "Insert field ▾");
+  return h("div", { class: "tok-row field-row" + (tag === "textarea" ? " area" : "") }, el, h("div", { class: "pop-wrap" }, btn, list));
 }
 
 const lbl = (t, input) => h("label", { class: "fld" }, h("span", {}, t), input);
@@ -285,13 +431,15 @@ export async function exportPng(p, dpi = 200) {
 }
 
 // ------------------------------------------------------------------ chart blocks, scale, summary and calendar
-// A chart block can show its own stretch of chainage and its own option (data set).
+// A chart block can show its own stretch of chainage and its own data set. When it uses a saved view, the view
+// sets the stretch and dates, and the block's own From and To are not used (the panel greys them out).
 export function chartProject(p, b) {
   if (b.ch_from == null && b.ch_to == null && !b.dataset && !b.no_bands && !b.no_side && !b.view_id) return p;
   const v = b.view_id ? (p.views || []).find(x => x.id === b.view_id) : null;
   if (v) p = { ...p, time: { ...p.time, start: (v.t_from || p.time.start).slice(0, 10), finish: (v.t_to || p.time.finish).slice(0, 10), orientation: v.orientation || p.time.orientation },
     view: { ...p.view, hidden_styles: v.hidden_styles || [] } };
-  let c = { ...p.chainage, start_m: b.ch_from ?? v?.ch_from ?? p.chainage.start_m, end_m: b.ch_to ?? v?.ch_to ?? p.chainage.end_m };
+  let c = v ? { ...p.chainage, start_m: v.ch_from ?? p.chainage.start_m, end_m: v.ch_to ?? p.chainage.end_m }
+    : { ...p.chainage, start_m: b.ch_from ?? p.chainage.start_m, end_m: b.ch_to ?? p.chainage.end_m };
   if (!(c.end_m > c.start_m)) c = p.chainage;
   return { ...p, chainage: c, bands: b.no_bands ? [] : p.bands, side_cols: b.no_side ? (p.side_cols || []).map(c => ({ ...c, show: false })) : p.side_cols,
     resources: b.no_side && p.resources ? { ...p.resources, panel: { ...(p.resources.panel || {}), show: false } } : p.resources,

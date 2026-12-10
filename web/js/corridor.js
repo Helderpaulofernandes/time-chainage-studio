@@ -2,7 +2,7 @@
 // Same horizontal scale as the chart (geometry()), so a crew sits directly above its work front on the chart.
 // renderCorridor() draws everything once; corridorDynamic() redraws only what moves, for playback frames.
 import { geometry, styleMap, PAPER, chainageAxis, locSymbol, progressAt, progressInfo, isStoodDown, AREA, triPath } from "./render.js";
-import { DAY, DOW, esc, chFmt, lenFmt, niceDate, tms } from "./util.js";
+import { DAY, DOW, esc, chFmt, lenFmt, niceDate, tms, textWidth } from "./util.js";
 import { corridorDefaults } from "./core/model.js";
 import { onChart } from "./extras.js";
 
@@ -78,7 +78,7 @@ export function renderCorridor(p, opts = {}) {
   p.sections.forEach((s, i) => {
     const a = Math.min(X(s.from_m), X(s.to_m)), b = Math.max(X(s.from_m), X(s.to_m)), w = b - a;
     o += `<rect x="${f1(a)}" y="${C.secTop}" width="${f1(w)}" height="${C.secH - 2}" fill="${i % 2 ? PAPER.band2 : PAPER.band}" stroke="${PAPER.rule}" stroke-width=".6"/>`;
-    const nm = s.name.length * (fs * 0.55) < w - 6 ? s.name : w > 26 ? `S${i + 1}` : "";
+    const nm = textWidth(s.name, fs - 1, 600) < w - 6 ? s.name : w > 26 ? `S${i + 1}` : "";
     if (nm) o += T((a + b) / 2, C.secTop + 10.5, nm, `text-anchor="middle" font-size="${fs - 1}" font-weight="600" font-family="${FONT}"`, `fill:${PAPER.ink}`);
   });
   // gutter captions
@@ -97,7 +97,7 @@ export function renderCorridor(p, opts = {}) {
   }
   for (const l of locs) {
     const t = types[l.type] || {}; if (!(l.grid ?? t.grid) || !l.name) continue;
-    const x = X(l.ch_m), w = l.name.length * fs * 0.52 + 6;
+    const x = X(l.ch_m), w = textWidth(l.name, fs) + 6;
     if (placed.some(q => Math.abs(q - x) < w)) continue;
     placed.push(x);
     o += T(x, C.labY, l.name, `text-anchor="middle" font-size="${fs}" font-weight="600" font-family="${FONT}"`, `fill:${PAPER.ink}`);
@@ -117,7 +117,7 @@ export function renderCorridor(p, opts = {}) {
   p.sections.forEach(s => [s.from_m, s.to_m].forEach(v => { o += `<line x1="${f1(X(v))}" x2="${f1(X(v))}" y1="${lanesTop}" y2="${lanesTop + lanes.length * lh}" stroke="${PAPER.muted}" stroke-opacity=".3"/>`; }));
   o += `<line x1="${L}" x2="${L}" y1="${lanesTop}" y2="${lanesTop + lanes.length * lh}" stroke="${PAPER.muted}" stroke-opacity=".5"/>`;
   o += `<g id="cor-dyn"></g>`;
-  if (!lanes.length) o += T((L + R) / 2, lanesTop + 18, "No activities in this option yet.", `text-anchor="middle" font-size="${fs + 1}" font-family="${FONT}"`, `fill:${PAPER.muted}`);
+  if (!lanes.length) o += T((L + R) / 2, lanesTop + 18, "No activities in this data set yet.", `text-anchor="middle" font-size="${fs + 1}" font-family="${FONT}"`, `fill:${PAPER.muted}`);
   if (opts.playTime != null) {
     const d = corridorDynamic(p, C, opts.playTime, opts);
     o = o.replace(`<g id="cor-head"></g>`, `<g id="cor-head">${d.head}</g>`).replace(`<g id="cor-track" clip-path="url(#cor-clip)"></g>`, `<g id="cor-track" clip-path="url(#cor-clip)">${d.track}</g>`)

@@ -126,9 +126,12 @@ export const api = {
     const d = XER.describe(x); return { token, file: file.name, describe: d, suggested: XER.suggestMapping(d) };
   },
   async p6Codes(token, type) { const x = api._xer.get(token); return ((x.tables.ACTVCODE || {}).rows || []).filter(r => r.actv_code_type_id === type).map(v => ({ id: v.actv_code_id, short_name: v.short_name, name: v.actv_code_name })); },
-  async p6Preview({ token, mapping }) {
-    const res = XER.applyMapping(api._xer.get(token), mapping, newProject("preview"), "preview");
+  async p6Counts(token, mapping) { return XER.mappingCounts(api._xer.get(token), mapping); },
+  // into: the project it goes into (only styles it does not have yet are new); none: a new project, which starts with no styles
+  async p6Preview({ token, mapping, into }) {
+    const res = XER.applyMapping(api._xer.get(token), mapping, into || { ...newProject("preview"), styles: [] }, "preview");
     return { count: res.activities.length, skipped: res.skipped, styles: res.new_styles.map(s => s.code),
+      new_styles: res.new_styles.map(s => ({ code: s.code, name: s.name, kind: s.kind, colour: s.colour })),
       rows: res.activities.slice(0, 40).map(a => ({ code: a.code, name: a.name, start: a.start, finish: a.finish, ch0_m: a.ch0_m, ch1_m: a.ch1_m, style: a.style, wbs: a.wbs })) };
   },
   async p6Import(body) {
@@ -139,6 +142,8 @@ export const api = {
     const ds = { id: newId("ds_"), name: m.dataset_name || body.file || "P6", source: "p6", mapping: m, last_sync: new Date().toISOString().slice(0, 19), source_file: body.file };
     p.datasets.push(ds);
     const res = XER.applyMapping(x, m, p, ds.id);
+    // colours picked in the review step, for the styles this import adds
+    const sc = body.style_colours || {}; res.new_styles.forEach(st => { if (/^#[0-9a-f]{6}$/i.test(sc[st.code] || "")) st.colour = sc[st.code]; });
     p.styles.push(...res.new_styles); p.activities.push(...res.activities); p.p6 = { mapping: m };
     if (!body.project_id && res.activities.length) {
       const lo = Math.min(...res.activities.map(a => Math.min(a.ch0_m, a.ch1_m))), hi = Math.max(...res.activities.map(a => Math.max(a.ch0_m, a.ch1_m))), pad = Math.max((hi - lo) * 0.02, 10);

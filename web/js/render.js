@@ -1,10 +1,12 @@
 // Time-chainage drawing engine. Produces SVG markup for the screen and for the printed page.
 // Chainage runs across, time runs down (or up). Everything is placed through one geometry object.
-import { DAY, MON, tms, esc, chFmt, chUnitLabel, lenFmt, isoWeek, labelText, niceDate, niceFinish } from "./util.js";
+import { DAY, MON, tms, esc, chFmt, chUnitLabel, lenFmt, isoWeek, labelText, niceDate, niceFinish, textWidth } from "./util.js";
 import { bandHeight, bandsSvg, sideColsSvg, resourcesSvg, overlaysSvg, headerPinsSvg, onChart, actGeo } from "./extras.js";
+import { OVERLAY, DASHES, MIN_TEXT, textPx, textScale } from "./core/model.js";
 
+// overlay: the one colour kept for the app's own marks (playhead, links, chainage equations); activity palettes leave it out
 export const PAPER = { ink: "#18262B", muted: "#5D6B70", rule: "#C9D2D2", faint: "#EEF2F1", band: "#EDF2F1", band2: "#E2EAE8",
-  sheet: "#FFFFFF", ghost: "#9AA5A8", hatch: "#9AA7AA", sel: "#E0A400", link: "#C00000" };
+  sheet: "#FFFFFF", ghost: "#7E8A8D", hatch: "#9AA7AA", sel: "#E0A400", link: OVERLAY, overlay: OVERLAY };
 // Fallbacks cover non-Latin scripts (Thai, CJK) when the chart is printed or rendered to video
 export const FONT = "IBM Plex Sans Condensed, Arial Narrow, Arial, Leelawadee UI, Tahoma, Noto Sans Thai, Microsoft YaHei, sans-serif";
 const MONO = "IBM Plex Mono, Consolas, monospace";
@@ -15,10 +17,10 @@ function typeMap(p) { return Object.fromEntries(p.location_types.map(t => [t.id,
 // ------------------------------------------------------------------ geometry
 export function geometry(p, opts = {}) {
   const { width = 1200, ppd = null, height = null, compact = false, noHeader = false, squeeze = 1 } = opts;
-  const c = p.chainage, T = p.time;
+  const c = p.chainage, T = p.time, ts = textScale(opts.textScale ?? (p.view || {}).text_scale ?? 1);
   // left to right: month column | period column (if on the left) | side columns | grid | side columns | period column | month column | resources
   const per = T.period_labels || "weeks", perSide = per === "none" ? null : T.period_side || "right", monSide = T.month_side || "left";
-  const monW = compact ? 58 : 78, perW = compact ? 40 : 54;
+  const monW = (compact ? 58 : 78) * ts, perW = (compact ? 40 : 54) * ts;
   const cols = (p.side_cols || []).filter(s => s.show !== false);
   const colW = s => (s.width || 90) * (compact ? 0.75 : 1);
   const colsLW = cols.filter(s => s.side !== "right").reduce((n, s) => n + colW(s), 0), colsRW = cols.filter(s => s.side === "right").reduce((n, s) => n + colW(s), 0);
@@ -47,10 +49,10 @@ export function geometry(p, opts = {}) {
     const lab = p.locations.filter(l => rowOf(l) === r && l.label && l.ch_m >= c.start_m - 1 && l.ch_m <= c.end_m + 1);
     const any = p.locations.some(l => rowOf(l) === r);
     const longest = lab.reduce((m, l) => Math.max(m, (l.name || "").length + 9), 0);
-    rowH.push(noHeader || !any ? 0 : (lab.length ? Math.min(compact ? 90 : 150, 18 + longest * (compact ? 4.6 : 5.6)) : 16) * (lab.length ? squeeze : 1));
+    rowH.push(noHeader || !any ? 0 : (lab.length ? Math.min((compact ? 90 : 150) * ts, 18 + longest * (compact ? 4.6 : 5.6) * ts) : 16) * (lab.length ? squeeze : 1));
   }
-  const SH = !noHeader && p.sections.length ? 30 : 0;
-  const AX = 24;
+  const SH = !noHeader && p.sections.length ? Math.round(30 * Math.max(1, ts)) : 0;
+  const AX = Math.round(24 * Math.max(1, ts));
   // header image: stretched between two chainages (or the full chart width), above the section bands
   const L0 = Math.min(X(c.start_m), X(c.end_m)), R0 = Math.max(X(c.start_m), X(c.end_m));
   const hi = !noHeader && p.header_image && p.header_image.data && p.header_image.show !== false ? p.header_image : null;
@@ -94,7 +96,8 @@ export function geometry(p, opts = {}) {
   };
   const breakPx = breaks.map(([a, b]) => [a, b, X(a), X(b)]);
   return { W, H: top + GH + bottomPad, ML, MR, PW, X, Xi, Y, Yi, top, GH, t0, t1, ppd: px, nd, SH, rowsTop, rowH, rowOf, headTop, AX, compact, img, noHeader, L: L0, R: R0,
-    cols: colPos, edgeL, edgeR, xs, breaks: breakPx, aboveTop, bands, bandH: bh, axTop, axBot, belowTop: top + GH + (axBot ? 34 : 10) };
+    cols: colPos, edgeL, edgeR, xs, breaks: breakPx, aboveTop, bands, bandH: bh, axTop, axBot, belowTop: top + GH + (axBot ? 34 : 10),
+    ts, fs: textPx(compact ? 9 : 11, ts), tx: n => textPx(n, ts) };
 }
 
 // The symbol for a location on a header line at y = base (a..b is its extent for ranged locations).
@@ -114,7 +117,9 @@ export function locSymbol(symbol, x, a, b, base, col) {
 
 const T = (x, y, s, attrs = "", style = "") => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" ${attrs} style="${style}">${esc(s)}</text>`;
 const halo = `paint-order="stroke" stroke="${PAPER.sheet}" stroke-width="3" stroke-linejoin="round"`;
-const dashOf = d => (d === "dash" ? 'stroke-dasharray="10 6"' : d === "dot" ? 'stroke-dasharray="2 4"' : "");
+const dashOf = d => (d === "ghost" ? 'stroke-dasharray="4 3"' : DASHES[d] ? `stroke-dasharray="${DASHES[d]}"` : "");
+// smallest chart text: never under MIN_TEXT px
+const fz = n => Math.max(MIN_TEXT, n);
 
 // ---- line marks: symbols repeated along a line, so styles can be told apart in black and white
 export const MARKS = [["none", "None"], ["tick", "Ticks"], ["arrow", "Arrows (direction of work)"], ["chevron", "V marks"], ["cross", "Crosses"], ["dot", "Dots"], ["flag", "Triangles"]];
@@ -160,7 +165,7 @@ export function renderChart(p, opts = {}) {
   G.idp = `tc${++chartSeq}-`; // ids unique per chart, so several charts on one page keep their own clipping
   const { W, H, ML, X, Y, top, GH, t0, t1, L, R } = G;
   const c = p.chainage, S = styleMap(p), types = typeMap(p), view = p.view || {};
-  const fs = G.compact ? 9 : 11;
+  const fs = G.fs, sm = fz(fs - 2);
   let o = `<defs>
     <clipPath id="${G.idp}grid"><rect x="${L}" y="${top}" width="${R - L}" height="${GH}"/></clipPath>
     <pattern id="hatchA" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="${PAPER.hatch}" stroke-width="1.3"/></pattern>
@@ -180,10 +185,10 @@ export function renderChart(p, opts = {}) {
     const a = Math.max(L, Math.min(X(s.from_m), X(s.to_m))), b = Math.min(R, Math.max(X(s.from_m), X(s.to_m))), w = b - a, cx = (a + b) / 2;
     if (w <= 0.5) return;
     o += `<rect x="${a}" y="${G.headTop}" width="${w}" height="${G.SH - 2}" fill="${i % 2 ? PAPER.band2 : PAPER.band}" stroke="${PAPER.rule}" stroke-width=".6"/>`;
-    const nm = s.name.length * (fs * 0.55) < w - 6 ? s.name : w > 30 ? `S${i + 1}` : "";
-    if (nm) o += T(cx, G.headTop + 13, nm, `text-anchor="middle" font-size="${fs}" font-weight="600" font-family="${FONT}"`, `fill:${PAPER.ink}`);
-    if (w > 60) o += T(cx, G.headTop + 25, lenFmt(p, Math.abs(s.to_m - s.from_m)),
-      `text-anchor="middle" font-size="${fs - 2}" font-family="${MONO}"`, `fill:${PAPER.muted}`);
+    const nm = textWidth(s.name, fs, 600) < w - 6 ? s.name : w > 30 ? `S${i + 1}` : "";
+    if (nm) o += T(cx, G.headTop + fs + 2, nm, `text-anchor="middle" font-size="${fs}" font-weight="600" font-family="${FONT}"`, `fill:${PAPER.ink}`);
+    if (w > 60) o += T(cx, G.headTop + fs + sm + 5, lenFmt(p, Math.abs(s.to_m - s.from_m)),
+      `text-anchor="middle" font-size="${sm}" font-family="${MONO}"`, `fill:${PAPER.ink}`);
   });
 
   // ---- header: location rows
@@ -198,11 +203,11 @@ export function renderChart(p, opts = {}) {
       if (l.ch_m < c.start_m - 1 || l.ch_m > c.end_m + 1) return;
       const t = types[l.type] || { colour: PAPER.muted, symbol: "diamond" };
       const x = X(l.ch_m), x2 = l.to_m != null ? X(l.to_m) : x, col = l.colour || t.colour, sel = opts.selection?.kind === "loc" && opts.selection.id === l.id;
-      let g = `<g data-loc="${l.id}" class="loc"><title>${esc(l.name)} · ${chFmt(p, l.ch_m)}${l.to_m != null ? "–" + chFmt(p, l.to_m) : ""}${l.notes ? " · " + esc(l.notes) : ""}</title>`;
+      let g = `<g data-loc="${l.id}" class="loc">${opts.interactive ? "" : `<title>${esc(l.name)} · ${chFmt(p, l.ch_m)}${l.to_m != null ? "–" + chFmt(p, l.to_m) : ""}${l.notes ? " · " + esc(l.notes) : ""}</title>`}`; // the screen has its own hover tip
       const a = Math.min(x, x2), b = Math.max(x, x2);
       g += `<rect x="${a - 5}" y="${ry}" width="${Math.max(10, b - a + 10)}" height="${rh}" fill="transparent"/>`;
       g += locSymbol(t.symbol, x, a, b, base, col);
-      if (l.label) g += `<text transform="translate(${(x + 3).toFixed(1)},${(base - 10).toFixed(1)}) rotate(-90)" font-size="${fs - 1}" font-family="${FONT}" fill="${PAPER.ink}" ${sel ? 'text-decoration="underline"' : ""}>${esc(l.name)}<tspan dx="5" fill="${col}" font-family="${MONO}" font-size="${fs - 2}">${chFmt(p, l.ch_m)}</tspan></text>`;
+      if (l.label) g += `<text transform="translate(${(x + 3).toFixed(1)},${(base - 10).toFixed(1)}) rotate(-90)" font-size="${fz(fs - 1)}" font-family="${FONT}" fill="${PAPER.ink}" ${sel ? 'text-decoration="underline"' : ""}>${esc(l.name)}<tspan dx="5" fill="${col}" font-family="${MONO}" font-size="${sm}">${chFmt(p, l.ch_m)}</tspan></text>`;
       if (sel) g += `<rect x="${a - 6}" y="${ry + 1}" width="${Math.max(12, b - a + 12)}" height="${rh - 2}" fill="none" stroke="${PAPER.sel}" stroke-width="2"/>`;
       o += g + "</g>";
     });
@@ -225,8 +230,8 @@ export function renderChart(p, opts = {}) {
   const wstep = G.ppd * 7 >= 13 ? 1 : G.ppd * 7 >= 6 ? 2 : G.ppd * 7 >= 3 ? 4 : 8;
   // period column: week numbers (project, ISO or week-start dates), months since the start, or project years
   const per = p.time.period_labels || "weeks", xs = G.xs;
-  const perAt = (y, lab) => { if (xs.perR != null) o += T(xs.perR, y, lab, `font-size="${fs - 2}" font-family="${MONO}"`, `fill:${PAPER.muted}`);
-    if (xs.perL != null) o += T(xs.perL, y, lab, `text-anchor="end" font-size="${fs - 2}" font-family="${MONO}"`, `fill:${PAPER.muted}`); };
+  const perAt = (y, lab) => { if (xs.perR != null) o += T(xs.perR, y, lab, `font-size="${sm}" font-family="${MONO}"`, `fill:${PAPER.ink}`);
+    if (xs.perL != null) o += T(xs.perL, y, lab, `text-anchor="end" font-size="${sm}" font-family="${MONO}"`, `fill:${PAPER.ink}`); };
   const origin = tms(p.time.period_origin || p.time.start);
   let wn = 0;
   for (let d = wk0; d <= t1; d += 7 * DAY, wn++) {
@@ -249,15 +254,15 @@ export function renderChart(p, opts = {}) {
     }
   }
   const sd = new Date(t0); let m = Date.UTC(sd.getUTCFullYear(), sd.getUTCMonth(), 1), first = true;
-  const monAt = (x, anchor, y, s, attrs) => { if (x != null) o += T(x, y, s, `text-anchor="${anchor}" ${attrs}`, `fill:${attrs.includes(MONO) ? PAPER.muted : PAPER.ink}`); };
+  const monAt = (x, anchor, y, s, attrs) => { if (x != null) o += T(x, y, s, `text-anchor="${anchor}" ${attrs}`, `fill:${PAPER.ink}`); };
   while (m < t1) {
     const dt = new Date(m), next = Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 1);
     if (m >= t0) o += `<line x1="${xs.monL != null ? L - 8 : L}" x2="${xs.monR != null ? R + 8 : R}" y1="${Y(m)}" y2="${Y(m)}" stroke="${PAPER.muted}" stroke-opacity=".55" stroke-width="1"/>`;
     const a = Math.max(m, t0), b = Math.min(next, t1), span = Math.abs(Y(b) - Y(a)), ym = Math.min(Y(a), Y(b));
-    if (span >= 11) {
-      const ma = `font-size="${fs}" font-weight="600" font-family="${FONT}"`, ya = `font-size="${fs - 2}" font-family="${MONO}"`;
-      monAt(xs.monL, "end", ym + 11, MON[dt.getUTCMonth()], ma); monAt(xs.monR, "start", ym + 11, MON[dt.getUTCMonth()], ma);
-      if ((dt.getUTCMonth() === 0 || first) && span >= 22) { monAt(xs.monL, "end", ym + 22, dt.getUTCFullYear(), ya); monAt(xs.monR, "start", ym + 22, dt.getUTCFullYear(), ya); }
+    if (span >= fs) {
+      const ma = `font-size="${fs}" font-weight="600" font-family="${FONT}"`, ya = `font-size="${sm}" font-family="${MONO}"`;
+      monAt(xs.monL, "end", ym + fs, MON[dt.getUTCMonth()], ma); monAt(xs.monR, "start", ym + fs, MON[dt.getUTCMonth()], ma);
+      if ((dt.getUTCMonth() === 0 || first) && span >= fs + sm + 3) { monAt(xs.monL, "end", ym + fs + sm + 2, dt.getUTCFullYear(), ya); monAt(xs.monR, "start", ym + fs + sm + 2, dt.getUTCFullYear(), ya); }
     }
     first = false; m = next;
   }
@@ -286,10 +291,10 @@ export function renderChart(p, opts = {}) {
   if (view.show_time_markers !== false) p.time_markers.forEach(mk => {
     const a = mk.ch0_m != null ? X(mk.ch0_m) : L, b = mk.ch1_m != null ? X(mk.ch1_m) : R, xa = Math.min(a, b), xb = Math.max(a, b);
     const ys = Y(tms(mk.start)), col = mk.colour || PAPER.muted, sel = opts.selection?.kind === "mk" && opts.selection.id === mk.id;
-    let g = `<g data-mk="${mk.id}" class="mk"><title>${esc(mk.label)} · ${niceDate(tms(mk.start))}${mk.finish ? " – " + niceFinish(tms(mk.finish)) : ""}</title>`;
+    let g = `<g data-mk="${mk.id}" class="mk">${opts.interactive ? "" : `<title>${esc(mk.label)} · ${niceDate(tms(mk.start))}${mk.finish ? " – " + niceFinish(tms(mk.finish)) : ""}</title>`}`;
     if ((mk.kind === "milestone" || !mk.finish) && mk.label_style === "boxed") {
       // a solid line across with the label in a box in the middle (award, site access, completion)
-      const bw = Math.min(xb - xa - 10, (mk.label || "").length * (fs + 2) * 0.56 + 20), bx = (xa + xb) / 2 - bw / 2;
+      const bw = Math.min(xb - xa - 10, textWidth(mk.label || "", fs + 2, 700) + 20), bx = (xa + xb) / 2 - bw / 2;
       g += `<line x1="${xa}" x2="${xb}" y1="${ys}" y2="${ys}" stroke="${col}" stroke-width="${sel ? 3.4 : 2}"/>`;
       g += `<rect x="${bx}" y="${ys - fs - 2}" width="${bw}" height="${2 * fs + 4}" rx="2" fill="${PAPER.sheet}" stroke="${sel ? PAPER.sel : col}" stroke-width="${sel ? 2.5 : 1.2}"/>`;
       g += T((xa + xb) / 2, ys + fs * 0.38, mk.label, `text-anchor="middle" font-size="${fs + 2}" font-weight="700" font-family="${FONT}"`, `fill:${col}`);
@@ -302,7 +307,7 @@ export function renderChart(p, opts = {}) {
       const ye = Y(tms(mk.finish)), y0 = Math.min(ys, ye), hh = Math.max(1.5, Math.abs(ye - ys));
       const fill = mk.kind === "shutdown" ? "url(#hatchA)" : col;
       g += `<rect x="${xa}" y="${y0}" width="${xb - xa}" height="${hh}" fill="${fill}" fill-opacity="${mk.kind === "shutdown" ? 1 : 0.22}" stroke="${sel ? PAPER.sel : col}" stroke-width="${sel ? 2.5 : 0.8}" stroke-opacity=".7"/>`;
-      if (hh >= 7 || sel) g += T(xa + 6, y0 + Math.min(hh / 2 + 4, 12), mk.label, `font-size="${Math.min(fs, Math.max(8, hh))}" font-family="${FONT}" ${halo}`, `fill:${PAPER.ink}`);
+      if (hh >= 7 || sel) g += T(xa + 6, y0 + Math.min(hh / 2 + 4, fs + 1), mk.label, `font-size="${Math.min(fs, Math.max(MIN_TEXT, hh))}" font-family="${FONT}" ${halo}`, `fill:${PAPER.ink}`);
     }
     o += g + "</g>";
   });
@@ -330,11 +335,15 @@ export function renderChart(p, opts = {}) {
     o += `<polygon data-act="${a.id}" class="act fp" points="${pts.map(([cm, t]) => `${X(cm).toFixed(1)},${Y(t).toFixed(1)}`).join(" ")}" fill="${st.colour || PAPER.muted}" fill-opacity="${fp.opacity ?? 0.18}" stroke="${st.colour || PAPER.muted}" stroke-opacity=".5" stroke-width=".8"/>`;
   });
   const labels = [], pdefs = new Map();
+  // the comparison data set: dashed in each style's colour (default), plain grey, or outline only
+  const look = COMPARE_LOOKS[view.compare_look] ? view.compare_look : "dashed";
+  const lockCh = new Set(p.datasets.filter(d => d.lock_chainage).map(d => d.id)); // imported activities whose chainage is locked too
   const drawAct = (a, ghost) => {
-    const st = S[a.style] || { kind: "line", colour: PAPER.muted, width: 2, label: { show: true, text: "{name}" } };
-    const col = ghost ? PAPER.ghost : st.colour, g = geo(a), sel = !ghost && opts.selection?.kind === "act" && opts.selection.id === a.id;
-    const kind = st.kind || "line";
-    let s = `<g ${ghost ? "" : `data-act="${a.id}" class="act"`} ${ghost ? 'opacity=".55"' : ""}>${opts.interactive ? "" : `<title>${esc(a.code)} ${esc(a.name)} · ${chFmt(p, a.ch0_m)}–${chFmt(p, a.ch1_m)} · ${niceDate(tms(a.start))} – ${niceFinish(tms(a.finish))}</title>`}`;
+    let st = S[a.style] || { kind: "line", colour: PAPER.muted, width: 2, label: { show: true, text: "{name}" } };
+    if (ghost) st = ghostStyle(st, look);
+    const col = st.colour, g = geo(a), sel = !ghost && ((opts.selection?.kind === "act" && opts.selection.id === a.id) || !!opts.picked?.has(a.id));
+    const kind = st.kind || "line", hollow = ghost && look === "outline";
+    let s = `<g ${ghost ? `class="cmp" opacity="${COMPARE_LOOKS[look].opacity}"` : `data-act="${a.id}" class="act${opts.interactive && a.locked ? (lockCh.has(a.dataset) ? " fixed" : " locked") : ""}"`}>${opts.interactive ? "" : `<title>${esc(a.code)} ${esc(a.name)} · ${chFmt(p, a.ch0_m)}–${chFmt(p, a.ch1_m)} · ${niceDate(tms(a.start))} – ${niceFinish(tms(a.finish))}</title>`}`;
     if (kind === "block") {
       const xa = Math.min(g.x0, g.x1), w = Math.max(4, Math.abs(g.x1 - g.x0)), ya = Math.min(g.y0, g.y1), hh = Math.max(2, Math.abs(g.y1 - g.y0));
       const xx = Math.abs(g.x1 - g.x0) < 4 ? (g.x0 + g.x1) / 2 - 2 : xa;
@@ -355,12 +364,14 @@ export function renderChart(p, opts = {}) {
       s += `<polygon points="${pts}" ${areaPaint(st, col, pdefs)} stroke="${col}" stroke-width="${st.width || 1.2}" stroke-linejoin="round" ${dashOf(st.dash)}/>`;
     } else if (kind === "milestone") {
       if (Math.abs(g.x1 - g.x0) > 2) s += `<line x1="${g.x0}" x2="${g.x1}" y1="${g.y0}" y2="${g.y0}" stroke="${col}" stroke-width="${st.width || 2}" ${dashOf(st.dash)}/>`;
-      s += `<path d="M${g.x0} ${g.y0 - 7} l7 7 l-7 7 l-7 -7z" fill="${col}" stroke="${sel ? PAPER.sel : PAPER.sheet}" stroke-width="${sel ? 2.5 : 1}"/>`;
+      s += ghost ? `<path d="M${g.x0} ${g.y0 - 6} l6 6 l-6 6 l-6 -6z" fill="${hollow || look === "dashed" ? PAPER.sheet : col}" stroke="${col}" stroke-width="1.4"/>`
+        : `<path d="M${g.x0} ${g.y0 - 7} l7 7 l-7 7 l-7 -7z" fill="${col}" stroke="${sel ? PAPER.sel : PAPER.sheet}" stroke-width="${sel ? 2.5 : 1}"/>`;
     } else {
       const wdt = kind === "bar" ? Math.max(8, (st.width || 3) * 3) : st.width || 3;
       if (sel) s += `<line x1="${g.x0}" y1="${g.y0}" x2="${g.x1}" y2="${g.y1}" stroke="${PAPER.sel}" stroke-width="${wdt + 7}" stroke-linecap="round" stroke-opacity=".6"/>`;
       if (!ghost && opts.interactive) s += `<line x1="${g.x0}" y1="${g.y0}" x2="${g.x1}" y2="${g.y1}" class="tch" stroke-width="${Math.max(14, wdt + 8)}"/>`;
-      s += `<line x1="${g.x0}" y1="${g.y0}" x2="${g.x1}" y2="${g.y1}" stroke="${col}" stroke-width="${wdt}" stroke-linecap="${kind === "bar" ? "butt" : "round"}" ${kind === "bar" ? 'stroke-opacity=".55"' : ""} ${dashOf(st.dash)}/>`;
+      if (hollow) s += `<line x1="${g.x0}" y1="${g.y0}" x2="${g.x1}" y2="${g.y1}" stroke="${col}" stroke-width="${wdt + 2.6}" stroke-linecap="butt"/><line x1="${g.x0}" y1="${g.y0}" x2="${g.x1}" y2="${g.y1}" stroke="${PAPER.sheet}" stroke-width="${Math.max(1, wdt - 0.4)}" stroke-linecap="butt"/>`;
+      else s += `<line x1="${g.x0}" y1="${g.y0}" x2="${g.x1}" y2="${g.y1}" stroke="${col}" stroke-width="${wdt}" stroke-linecap="${kind === "bar" ? "butt" : "round"}" ${kind === "bar" ? 'stroke-opacity=".55"' : ""} ${dashOf(st.dash)}/>`;
       s += marksSvg(st.marks, g.x0, g.y0, g.x1, g.y1, col, st.width || 3, st.mark_spacing || 22);
     }
     o += s + "</g>";
@@ -388,31 +399,8 @@ export function renderChart(p, opts = {}) {
     if (lk) o += `<defs><marker id="lkarrow" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8z" fill="${PAPER.link}"/></marker></defs><g class="links" pointer-events="none">${lk}</g>`;
   }
   o += overlaysSvg(p, G, mainActs, opts.selection);
-  // labels on top
-  labels.forEach(({ a, g, st, lab, kind, col }) => {
-    const text = labelText(lab.text || "{name}", a, p, st.name);
-    if (!text) return;
-    const size = lab.size || fs, side = lab.side === "below" ? size + 4 : -6;
-    const tcol = lab.colour || col;
-    if (AREA.has(kind)) {
-      const xa = Math.min(g.x0, g.x1), w = Math.abs(g.x1 - g.x0), ya = Math.min(g.y0, g.y1), hh = Math.abs(g.y1 - g.y0);
-      const inside = w > text.length * size * 0.55 + 8 && hh > size + 4;
-      if (!inside && hh > text.length * size * 0.55 + 8 && hh > w * 1.5) { // tall and narrow: the label stands upright, inside if it fits
-        const tx = w >= size + 4 ? xa + w / 2 + size / 3 : xa + w + size + 2;
-        o += `<text class="tcl" transform="translate(${tx.toFixed(1)},${(ya + hh / 2).toFixed(1)}) rotate(-90)" text-anchor="middle" font-size="${size}" fill="${tcol}" data-act="${a.id}">${esc(text)}</text>`;
-        return;
-      }
-      o += `<text class="tcl" x="${(inside ? xa + w / 2 : Math.max(xa, Math.max(g.x0, g.x1)) + 6).toFixed(1)}" y="${(ya + hh / 2 + size / 3).toFixed(1)}" font-size="${size}" ${inside ? 'text-anchor="middle"' : ""} fill="${tcol}" data-act="${a.id}">${esc(text)}</text>`;
-      return;
-    }
-    if (kind === "milestone") { o += `<text class="tcl" x="${(g.x0 + 10).toFixed(1)}" y="${(g.y0 + size / 3).toFixed(1)}" font-size="${size}" fill="${tcol}">${esc(text)}</text>`; return; }
-    const t = lab.position === "start" ? 0.1 : lab.position === "end" ? 0.9 : 0.5;
-    const mx = g.x0 + (g.x1 - g.x0) * t, my = g.y0 + (g.y1 - g.y0) * t;
-    let ang = 0;
-    if (lab.follow_slope !== false) { ang = (Math.atan2(g.y1 - g.y0, g.x1 - g.x0) * 180) / Math.PI; if (ang > 90) ang -= 180; if (ang <= -90) ang += 180; }
-    const anchor = lab.position === "start" ? "start" : lab.position === "end" ? "end" : "middle";
-    o += `<text class="tcl" transform="translate(${mx.toFixed(1)},${my.toFixed(1)}) rotate(${ang.toFixed(1)})" y="${side}" text-anchor="${anchor}" font-size="${size}" fill="${tcol}" data-act="${a.id}">${esc(text)}</text>`;
-  });
+  // labels on top, in ink unless the style asks for its own colour; moved apart so they do not print over each other
+  o += labelsSvg(p, labels, { fs, ts: G.ts, declutter: view.label_declutter !== false });
   const PT = opts.playTime;
   if (PT != null) {
     // playback: the future faint, the past at full strength (cut off at the play date), plus the moving parts
@@ -425,17 +413,115 @@ export function renderChart(p, opts = {}) {
   if (PT != null) { o += `<g id="play-top">${playDynamic(p, G, PT).top}</g>`; G.playY = Y(PT); }
   o += `<rect x="${L}" y="${top}" width="${R - L}" height="${GH}" fill="none" stroke="${PAPER.muted}"/>`;
   // selection handles (outside the clip so they stay grabbable)
-  if (opts.selection?.kind === "act") {
+  if (opts.selection?.kind === "act" && !(opts.picked?.size > 1)) {
     const a = p.activities.find(x => x.id === opts.selection.id);
     if (a && a.dataset === main) { const g = geo(a);
       [[g.x0, g.y0, 0], [g.x1, g.y1, 1]].forEach(([x, y, i]) => { o += `<circle data-h="${i}" cx="${x}" cy="${y}" r="6" fill="${PAPER.sheet}" stroke="${PAPER.ink}" stroke-width="2"/>`; }); }
   }
-  if (opts.interactive) o += `<g id="ov" pointer-events="none"><line id="xv" y1="${top}" y2="${top + GH}" stroke="${PAPER.muted}" stroke-width=".7" display="none"/><line id="xh" x1="${L}" x2="${R}" stroke="${PAPER.muted}" stroke-width=".7" display="none"/><line id="rb" stroke="${PAPER.ink}" stroke-width="2.5" stroke-dasharray="6 4" display="none"/></g>`;
+  if (opts.interactive) o += `<g id="ov" pointer-events="none"><line id="xv" y1="${top}" y2="${top + GH}" stroke="${PAPER.muted}" stroke-width=".7" display="none"/><line id="xh" x1="${L}" x2="${R}" stroke="${PAPER.muted}" stroke-width=".7" display="none"/><line id="rb" stroke="${PAPER.ink}" stroke-width="2.5" stroke-dasharray="6 4" display="none"/><rect id="sb" fill="${PAPER.sel}" fill-opacity=".12" stroke="${PAPER.ink}" stroke-width="1" stroke-dasharray="4 3" display="none"/></g>`;
   return { svg: o, G };
 }
 
 // Kinds drawn as an area over their chainage and dates (static, no moving front)
 export const AREA = new Set(["block", "cut", "fill", "taper"]);
+
+// ------------------------------------------------------------------ the comparison data set
+// How the "Compare with" data set is drawn behind the main one, and the word used for it in the legend.
+export const COMPARE_LOOKS = { dashed: { name: "Dashed", opacity: 0.7 }, grey: { name: "Grey", opacity: 0.8 }, outline: { name: "Outline", opacity: 0.85 } };
+export function ghostStyle(st, look = "dashed") {
+  const g = { ...st, marks: "none", label: { ...(st.label || {}), show: false } };
+  if (look === "grey") return { ...g, colour: PAPER.ghost, fill_colour: null };
+  if (look === "outline") return { ...g, fill_pattern: "none", width: AREA.has(st.kind) ? 1.4 : Math.max(1.5, (st.width || 3) * 0.6), dash: "solid" };
+  return { ...g, width: Math.max(1, (st.width || 3) * 0.6), dash: "ghost", fill_opacity: (st.fill_opacity ?? 0.35) * 0.5 };
+}
+
+// ------------------------------------------------------------------ activity labels
+// A label's outline as four corners: text of width w and height hgt placed at (x, y), turned by ang degrees,
+// moved dy along its own up-down, and anchored at its start, middle or end.
+export function labelBox(x, y, ang, anchor, dy, w, hgt) {
+  const x0 = anchor === "middle" ? -w / 2 : anchor === "end" ? -w : 0, y0 = dy - hgt * 0.8, x1 = x0 + w, y1 = dy + hgt * 0.25;
+  const r = (ang * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+  return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([px, py]) => [x + px * c - py * s, y + px * s + py * c]);
+}
+// True when two outlines (convex, four corners each) overlap. Separating axis test, with a quick box check first.
+export function boxesOverlap(A, B) {
+  const ext = P => [Math.min(...P.map(q => q[0])), Math.min(...P.map(q => q[1])), Math.max(...P.map(q => q[0])), Math.max(...P.map(q => q[1]))];
+  const a = A.ext || ext(A), b = B.ext || ext(B);
+  if (a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1]) return false;
+  for (const P of [A, B]) for (let i = 0; i < 4; i++) {
+    const [ax, ay] = P[i], [bx, by] = P[(i + 1) % 4], nx = ay - by, ny = bx - ax;
+    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+    for (const [x, y] of A) { const d = x * nx + y * ny; a0 = Math.min(a0, d); a1 = Math.max(a1, d); }
+    for (const [x, y] of B) { const d = x * nx + y * ny; b0 = Math.min(b0, d); b1 = Math.max(b1, d); }
+    if (a1 <= b0 + 1e-6 || b1 <= a0 + 1e-6) return false;
+  }
+  return true;
+}
+// Labels already placed, kept in a coarse grid so each new label is only checked against its neighbours.
+export function labelSpace(cell = 80) {
+  const grid = new Map(), keys = B => { const e = B.ext, out = []; for (let i = Math.floor(e[0] / cell); i <= Math.floor(e[2] / cell); i++) for (let j = Math.floor(e[1] / cell); j <= Math.floor(e[3] / cell); j++) out.push(i + "," + j); return out; };
+  const prep = B => { B.ext = [Math.min(...B.map(q => q[0])), Math.min(...B.map(q => q[1])), Math.max(...B.map(q => q[0])), Math.max(...B.map(q => q[1]))]; return B; };
+  return {
+    free(B) { prep(B); const seen = new Set(); for (const k of keys(B)) for (const o of grid.get(k) || []) { if (seen.has(o)) continue; seen.add(o); if (boxesOverlap(B, o)) return false; } return true; },
+    add(B) { prep(B); for (const k of keys(B)) (grid.get(k) || grid.set(k, []).get(k)).push(B); },
+  };
+}
+// Where to try a line label, in order: the place set on the style or activity first, then the other side of the line,
+// then the other positions along it. Each try is [position, side, extra distance from the line].
+export function labelTries(position = "mid", side = "above") {
+  const other = side === "below" ? "above" : "below", order = [position, ...["mid", "start", "end"].filter(x => x !== position)], out = [];
+  for (const pos of order) { out.push([pos, side, 0]); out.push([pos, other, 0]); }
+  for (const k of [1, 2, 3]) { out.push([position, side, k]); out.push([position, other, k]); } // pushed out, with a short leader line
+  return out;
+}
+// Draws activity labels. Each label is tried in turn at the places from labelTries() and takes the first one that is
+// clear of the labels already placed; if none is clear it goes where it was set. A label dragged on the chart keeps its
+// own offset (label.dx, label.dy) and is not moved.
+export function labelsSvg(p, labels, { fs = 11, ts = 1, declutter = true } = {}) {
+  const space = labelSpace(), lines = [];
+  let o = "";
+  const ink = lab => lab.colour || (lab.in_colour ? null : PAPER.ink);
+  const text1 = (x, y, ang, anchor, dy, size, fill, id, txt, shift) => `<text class="tcl" transform="translate(${(x + shift[0]).toFixed(1)},${(y + shift[1]).toFixed(1)}) rotate(${ang.toFixed(1)})" y="${dy.toFixed(1)}" text-anchor="${anchor}" font-size="${size}" fill="${fill}" data-act="${id}" data-lab="${id}">${esc(txt)}</text>`;
+  for (const { a, g, st, lab, kind, col } of labels) {
+    const text = labelText(lab.text || "{name}", a, p, st.name);
+    if (!text) continue;
+    const size = textPx(lab.size || fs / Math.max(0.01, ts), ts), w = textWidth(text, size, 500), tcol = ink(lab) || col;
+    const shift = [+lab.dx || 0, +lab.dy || 0], moved = !!(shift[0] || shift[1]);
+    // every label is a list of candidate places [x, y, angle, anchor, dy, leader?]; the first clear one wins
+    let cands;
+    if (AREA.has(kind)) {
+      const xa = Math.min(g.x0, g.x1), bw = Math.abs(g.x1 - g.x0), ya = Math.min(g.y0, g.y1), hh = Math.abs(g.y1 - g.y0), cy = ya + hh / 2 + size / 3;
+      const inside = bw > w + 8 && hh > size + 4;
+      if (!inside && hh > w + 8 && hh > bw * 1.5) { // tall and narrow: the label stands upright, inside if it fits
+        const tx = bw >= size + 4 ? xa + bw / 2 + size / 3 : xa + bw + size + 2;
+        cands = [[tx, ya + hh / 2, -90, "middle", 0], [xa - 4, ya + hh / 2, -90, "middle", 0]];
+      } else cands = inside ? [[xa + bw / 2, cy, 0, "middle", 0], [xa + bw / 2, ya + size + 2, 0, "middle", 0], [xa + bw / 2, ya + hh - 4, 0, "middle", 0]]
+        : [[xa + bw + 6, cy, 0, "start", 0], [xa - 6, cy, 0, "end", 0], [xa, ya - 4, 0, "start", 0], [xa, ya + hh + size, 0, "start", 0]];
+    } else if (kind === "milestone") {
+      cands = [[g.x0 + 10, g.y0 + size / 3, 0, "start", 0], [g.x0 - 10, g.y0 + size / 3, 0, "end", 0], [g.x0, g.y0 - 9, 0, "middle", 0], [g.x0, g.y0 + size + 8, 0, "middle", 0]];
+    } else {
+      let ang = 0;
+      if (lab.follow_slope !== false) { ang = (Math.atan2(g.y1 - g.y0, g.x1 - g.x0) * 180) / Math.PI; if (ang > 90) ang -= 180; if (ang <= -90) ang += 180; }
+      cands = labelTries(lab.position || "mid", lab.side || "above").map(([pos, side, k]) => {
+        const t = pos === "start" ? 0.1 : pos === "end" ? 0.9 : 0.5, gap = k * (size + 4);
+        return [g.x0 + (g.x1 - g.x0) * t, g.y0 + (g.y1 - g.y0) * t, ang, pos === "start" ? "start" : pos === "end" ? "end" : "middle", side === "below" ? size + 4 + gap : -6 - gap, k > 0];
+      });
+    }
+    if (moved || !declutter) cands = cands.slice(0, 1);
+    let pick = null, box = null;
+    for (const c of cands) { box = labelBox(c[0] + shift[0], c[1] + shift[1], c[2], c[3], c[4], w, size); if (moved || !declutter || space.free(box)) { pick = c; break; } }
+    if (!pick) { pick = cands[0]; box = labelBox(pick[0], pick[1], pick[2], pick[3], pick[4], w, size); } // nowhere clear: where it was set
+    space.add(box);
+    const [x, y, ang, anchor, dy, leader] = pick;
+    // a short leader joins a label that was pushed out, or dragged well away, to its line
+    if (leader || (moved && Math.hypot(shift[0], shift[1]) > size * 1.5)) {
+      const r = (ang * Math.PI) / 180, near = dy < 0 ? dy + 2 : dy - size * 0.8 - 2, lx = x + shift[0] - near * Math.sin(r), ly = y + shift[1] + near * Math.cos(r);
+      lines.push(`<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${lx.toFixed(1)}" y2="${ly.toFixed(1)}" stroke="${PAPER.muted}" stroke-width=".7" data-act="${a.id}"/>`);
+    }
+    o += text1(x, y, ang, anchor, dy, size, tcol, a.id, text, shift);
+  }
+  return (lines.length ? `<g class="leaders" pointer-events="none">${lines.join("")}</g>` : "") + o;
+}
 // Right-angle triangles on a flat base. Cut ◣: the slope falls left to right. Fill ◢: the slope rises left to right.
 export function triPath(kind, x, y, w, h) {
   const X0 = x.toFixed(1), X1 = (x + w).toFixed(1), Y0 = y.toFixed(1), Y1 = (y + h).toFixed(1);
@@ -445,7 +531,7 @@ export function triPath(kind, x, y, w, h) {
 // The parts of a playback frame that move: cut-off of the done layer, work fronts, date line, date tag and crew markers.
 // Called once per frame; the rest of the chart is drawn once when playback starts.
 export function playDynamic(p, G, t) {
-  const S = styleMap(p), { X, Y, L, R, top, GH } = G, fs = G.compact ? 9 : 11, up = p.time.orientation === "up";
+  const S = styleMap(p), { X, Y, L, R, top, GH } = G, fs = G.fs || (G.compact ? 9 : 11), up = p.time.orientation === "up";
   const yp = Y(t), clipY = up ? yp : top, clipH = Math.max(0, up ? top + GH - yp : yp - top);
   const fronts = activeAt(p, t).map(({ a, frac, paused }) => ({ a, paused, st: S[a.style] || {}, m: a.ch0_m + (a.ch1_m - a.ch0_m) * frac }));
   let grid = "", topSvg = "";
@@ -457,11 +543,11 @@ export function playDynamic(p, G, t) {
     } else if (kind !== "milestone") {
       grid += paused ? `<circle cx="${x.toFixed(1)}" cy="${yp.toFixed(1)}" r="5.5" fill="${PAPER.sheet}" stroke="${col}" stroke-width="2.5"><title>${esc(a.name)} · ${chFmt(p, m)} · stood down</title></circle>`
         : `<circle cx="${x.toFixed(1)}" cy="${yp.toFixed(1)}" r="6.5" fill="${col}" stroke="${PAPER.sheet}" stroke-width="2"><title>${esc(a.name)} · ${chFmt(p, m)}</title></circle>`;
-      grid += T(x + 9, yp - 7, a.code || a.name, `font-size="${fs - 1}" font-weight="600" font-family="${FONT}" ${halo}`, `fill:${col}`);
+      grid += T(x + 9, yp - 7, a.code || a.name, `font-size="${fz(fs - 1)}" font-weight="600" font-family="${FONT}" ${halo}`, `fill:${col}`);
     }
   }
-  grid += `<line x1="${L}" x2="${R}" y1="${yp.toFixed(1)}" y2="${yp.toFixed(1)}" stroke="#C00000" stroke-width="2"/>`;
-  topSvg += `<rect x="2" y="${(yp - 10).toFixed(1)}" width="${L - 8}" height="20" rx="3" fill="#C00000"/>` +
+  grid += `<line x1="${L}" x2="${R}" y1="${yp.toFixed(1)}" y2="${yp.toFixed(1)}" stroke="${PAPER.overlay}" stroke-width="2"/>`;
+  topSvg += `<rect x="2" y="${(yp - 10).toFixed(1)}" width="${L - 8}" height="20" rx="3" fill="${PAPER.overlay}"/>` +
     T((L - 6) / 2 + 2, yp + 4, niceDate(t), `text-anchor="middle" font-size="${fs}" font-weight="700" font-family="${FONT}"`, "fill:#fff");
   // crew markers ride on the first header row (the track line), like trains on the diagram
   let ty = G.rowsTop; const r1 = G.rowH.findIndex(hh => hh > 0);
@@ -532,13 +618,13 @@ export function activeAt(p, t) {
 }
 
 export function chainageAxis(p, G, y, topSide, inline = false) {
-  const c = p.chainage, fs = G.compact ? 9 : 10.5;
+  const c = p.chainage, fs = G.tx ? G.tx(G.compact ? 9 : 10.5) : G.compact ? 9 : 10.5;
   let o = inline ? "" : `<line x1="${G.L}" x2="${G.R}" y1="${y}" y2="${y}" stroke="${PAPER.muted}"/>`;
   const lo = Math.min(c.start_m, c.end_m), hi = Math.max(c.start_m, c.end_m);
   const step = c.minor_m > 0 ? c.minor_m : c.major_m > 0 ? c.major_m : (hi - lo) / 10;
   const n0 = Math.ceil(lo / step - 1e-9), n1 = Math.floor(hi / step + 1e-9);
   const inBreak = m => G.breaks.some(([a, b]) => m > a + 1e-6 && m < b - 1e-6);
-  const dir = topSide ? -1 : 1, lab = (x, m) => T(x, topSide ? y - 10 : y + (inline ? 12 : 19), chFmt(p, m).replace(/\.0+$/, ""), `text-anchor="middle" font-size="${inline ? fs - 1 : fs}" font-family="${MONO}" ${inline ? halo : ""}`, `fill:${PAPER.muted}`);
+  const dir = topSide ? -1 : 1, lab = (x, m) => T(x, topSide ? y - 10 : y + (inline ? 12 : 19), chFmt(p, m).replace(/\.0+$/, ""), `text-anchor="middle" font-size="${inline ? fz(fs - 1) : fs}" font-family="${MONO}" ${inline ? halo : ""}`, `fill:${PAPER.ink}`);
   if (n1 - n0 <= 800) for (let n = n0; n <= n1; n++) {
     const m = n * step; if (inBreak(m)) continue;
     const nearBreak = G.breaks.some(([, , xa, xb]) => Math.abs(G.X(m) - xa) < 26 || Math.abs(G.X(m) - xb) < 26);
@@ -550,13 +636,13 @@ export function chainageAxis(p, G, y, topSide, inline = false) {
   for (const [a, b, xa, xb] of G.breaks) {
     if (!inline) o += `<rect x="${Math.min(xa, xb) + 1}" y="${y - 6}" width="${Math.max(0, Math.abs(xb - xa) - 2)}" height="12" fill="${PAPER.sheet}"/>` +
       `<path d="M${Math.min(xa, xb) + 2} ${y + 6}l5 -12M${Math.max(xa, xb) - 7} ${y + 6}l5 -12" stroke="${PAPER.ink}" stroke-width="1.4"/>`;
-    o += T(Math.min(xa, xb) - 2, topSide ? y - 10 : y + 19, chFmt(p, c.reverse ? b : a).replace(/\.0+$/, ""), `text-anchor="end" font-size="${fs - 1}" font-family="${MONO}"`, `fill:${PAPER.ink}`);
-    o += T(Math.max(xa, xb) + 2, topSide ? y - 10 : y + 19, chFmt(p, c.reverse ? a : b).replace(/\.0+$/, ""), `font-size="${fs - 1}" font-family="${MONO}"`, `fill:${PAPER.ink}`);
+    o += T(Math.min(xa, xb) - 2, topSide ? y - 10 : y + 19, chFmt(p, c.reverse ? b : a).replace(/\.0+$/, ""), `text-anchor="end" font-size="${fz(fs - 1)}" font-family="${MONO}"`, `fill:${PAPER.ink}`);
+    o += T(Math.max(xa, xb) + 2, topSide ? y - 10 : y + 19, chFmt(p, c.reverse ? a : b).replace(/\.0+$/, ""), `font-size="${fz(fs - 1)}" font-family="${MONO}"`, `fill:${PAPER.ink}`);
   }
   // chainage equations: where the kilometrage jumps
   for (const e of c.equations || []) { if (e.at_m < lo || e.at_m > hi) continue; const x = G.X(e.at_m);
-    o += `<line x1="${x}" x2="${x}" y1="${y - 9}" y2="${y + 9}" stroke="#C00000" stroke-width="1.6"/>`; }
-  if (!inline) o += T(G.edgeL - 10, topSide ? y - 10 : y + 19, (c.prefix ? c.prefix + " " : "") + chUnitLabel(p), `text-anchor="end" font-size="${fs - 1}" font-family="${MONO}"`, `fill:${PAPER.muted}`);
+    o += `<line x1="${x}" x2="${x}" y1="${y - 9}" y2="${y + 9}" stroke="${PAPER.overlay}" stroke-width="1.6"/>`; }
+  if (!inline) o += T(G.edgeL - 10, topSide ? y - 10 : y + 19, (c.prefix ? c.prefix + " " : "") + chUnitLabel(p), `text-anchor="end" font-size="${fz(fs - 1)}" font-family="${MONO}"`, `fill:${PAPER.ink}`);
   return o;
 }
 
@@ -568,11 +654,15 @@ export function legendItems(p) {
   const styles = p.styles.filter(s => used.has(s.code) && s.legend !== false && !hidden.has(s.code));
   const ltypes = [...new Set(p.locations.map(l => l.type))].map(id => p.location_types.find(t => t.id === id)).filter(Boolean);
   const mk = [...new Set(p.time_markers.map(m => (m.kind === "milestone" || !m.finish ? "milestone" : m.kind)))];
-  return { styles, ltypes, mk };
+  // the comparison data set, named so the reader knows what the faint work behind is ("Dashed = Baseline (Rev B)")
+  const cd = view.compare_dataset && view.compare_dataset !== view.main_dataset ? (p.datasets || []).find(d => d.id === view.compare_dataset) : null;
+  const look = COMPARE_LOOKS[view.compare_look] ? view.compare_look : "dashed";
+  const compare = cd && p.activities.some(a => a.dataset === cd.id) ? { name: cd.name || "Comparison", look, text: `${COMPARE_LOOKS[look].name} = ${cd.name || "Comparison"}` } : null;
+  return { styles, ltypes, mk, compare };
 }
 
 export function renderLegend(p, { width = 220, size = 11, title = "Legend" } = {}) {
-  const { styles, ltypes, mk } = legendItems(p);
+  const { styles, ltypes, mk, compare } = legendItems(p);
   const rh = size + 9;
   let y = size + 6, o = T(0, y, title.toUpperCase(), `font-size="${size}" font-weight="700" letter-spacing="1" font-family="${FONT}"`, `fill:${PAPER.ink}`);
   y += 8;
@@ -583,9 +673,14 @@ export function renderLegend(p, { width = 220, size = 11, title = "Legend" } = {
     : s.kind === "taper" ? `<path d="M4 ${cy - 6}H16L26 ${cy + 6}H8Z" ${areaPaint(s, s.colour, ldefs)} stroke="${s.colour}" stroke-linejoin="round"/>`
     : s.kind === "milestone" ? `<path d="M14 ${cy - 6} l6 6 l-6 6 l-6 -6z" fill="${s.colour}"/>`
     : `<line x1="2" x2="26" y1="${cy + 4}" y2="${cy - 4}" stroke="${s.colour}" stroke-width="${Math.min(5, s.width || 3)}" ${dashOf(s.dash)} ${s.kind === "bar" ? 'stroke-opacity=".55"' : ""}/>` + marksSvg(s.marks, 2, cy + 4, 26, cy - 4, s.colour, Math.min(3, s.width || 3), 9), s.name));
+  if (compare) {
+    y += 6;
+    row(cy => compare.look === "outline" ? `<line x1="2" x2="26" y1="${cy + 4}" y2="${cy - 4}" stroke="${PAPER.ink}" stroke-width="4.4"/><line x1="2" x2="26" y1="${cy + 4}" y2="${cy - 4}" stroke="${PAPER.sheet}" stroke-width="2"/>`
+      : `<line x1="2" x2="26" y1="${cy + 4}" y2="${cy - 4}" stroke="${compare.look === "grey" ? PAPER.ghost : PAPER.ink}" stroke-width="${compare.look === "grey" ? 3 : 1.8}" ${compare.look === "grey" ? "" : 'stroke-dasharray="4 3"'}/>`, compare.text);
+  }
   if (mk.length || ltypes.length) y += 6;
   const MKN = { milestone: "Milestone", band: "Access / interface band", shutdown: "Stand-down / shutdown", possession: "Possession", restriction: "Restriction" };
-  mk.forEach(k => row(cy => k === "milestone" ? `<line x1="2" x2="26" y1="${cy}" y2="${cy}" stroke="#C00000" stroke-width="1.4" stroke-dasharray="6 3"/>`
+  mk.forEach(k => row(cy => k === "milestone" ? `<line x1="2" x2="26" y1="${cy}" y2="${cy}" stroke="${PAPER.overlay}" stroke-width="1.4" stroke-dasharray="6 3"/>`
     : `<rect x="2" y="${cy - 5}" width="24" height="10" fill="${k === "shutdown" ? "url(#hatchA)" : "#BF8F00"}" fill-opacity="${k === "shutdown" ? 1 : .3}" stroke="${PAPER.hatch}"/>`, MKN[k] || k));
   ltypes.forEach(t => row(cy => `<rect x="10" y="${cy - 5}" width="8" height="10" fill="${t.colour}" fill-opacity=".8"/>`, t.name));
   return { svg: `<defs>${[...ldefs.values()].join("")}<pattern id="hatchA" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="${PAPER.hatch}" stroke-width="1.3"/></pattern></defs>` + o, height: y + 8 };

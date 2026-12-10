@@ -1,5 +1,5 @@
 // TurboChart .tchart import and export in the browser (field layout taken from TurboChart 2.4 files).
-import { makeActivity, makeStyle, newId, newProject, parseT, fmtT, DAY, unitFactor } from "./model.js";
+import { makeActivity, makeStyle, newId, newProject, parseT, fmtT, DAY, unitFactor, onScreen, showView } from "./model.js";
 
 const ZERO = "00000000-0000-0000-0000-000000000000";
 const gid = () => (crypto.randomUUID ? crypto.randomUUID() : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
@@ -101,7 +101,10 @@ export function exportTchart(p) {
     TimelineAxisTextColour: ink, WeekTimelineAxisLineColour: axis, WeekTimelineThickness: 1, YearTimelineAxisLineColour: col("#404040"), YearTimelineThickness: 2, Zoom: 1, ...top };
   };
   // the view on screen first (it becomes the active chart), then each saved view, then one chart per data set
-  const charts = [chart(p.views?.find(v => v.id === p.view.current_view)?.name || "Current view", dsIds[p.view.main_dataset])];
+  const scr = onScreen(p), win = p.view.window ? { ch_from: scr.chainage.start_m, ch_to: scr.chainage.end_m, t_from: scr.time.start, t_to: scr.time.finish, orientation: scr.time.orientation, hidden_styles: p.view.hidden_styles } : null;
+  const charts = [chart(p.views?.find(v => v.id === p.view.current_view)?.name || "Current view", dsIds[p.view.main_dataset], null, win)];
+  // when the screen is cropped to a view, the whole project goes along as a chart too, so nothing is lost
+  if (win) charts.push(chart("Whole project", dsIds[p.view.main_dataset]));
   for (const v of p.views || []) if (v.id !== p.view.current_view) charts.push(chart(v.name, dsIds[v.dataset] || dsIds[p.view.main_dataset], null, v));
   p.datasets.forEach(d => { if (d.id !== p.view.main_dataset) charts.push(chart(d.name, dsIds[d.id])); });
   p.styles.forEach(s => delete s._tcid);
@@ -191,11 +194,13 @@ export function importTchart(text, unitHint = "auto", tz = "Australia/Melbourne"
       dataset: byTc[c.DataSet1Id] || null, tc_id: c.Id };
   };
   p.views = charts.map(viewOf);
+  // the project covers every chart; the active chart only crops what is on screen (a saved view, not the project's extents)
+  const spans = p.views.filter(v => v.ch_to > v.ch_from);
+  if (spans.length) { p.chainage.start_m = Math.min(...spans.map(v => v.ch_from)); p.chainage.end_m = Math.max(...spans.map(v => v.ch_to)); }
+  const vt = p.views.filter(v => v.t_to > v.t_from);
+  if (vt.length) { const own = times.length; p.time.start = [...(own ? [p.time.start] : []), ...vt.map(v => v.t_from)].sort()[0]; p.time.finish = [...(own ? [p.time.finish] : []), ...vt.map(v => v.t_to)].sort().at(-1); }
   const av = p.views.find(v => v.tc_id === c0.Id);
-  if (av) {
-    if (av.ch_to > av.ch_from) { p.chainage.start_m = av.ch_from; p.chainage.end_m = av.ch_to; }
-    p.time.start = av.t_from; p.time.finish = av.t_to; p.time.orientation = av.orientation; p.view.hidden_styles = av.hidden_styles; p.view.current_view = av.id;
-  }
+  if (av) { p.time.orientation = av.orientation; showView(p, av); }
   p.chainage.reverse = !!c0.ReversePosition;
   p.chainage.axis = c0.ShowPositionTop && c0.ShowPositionBottom ? "both" : c0.ShowPositionTop ? "top" : c0.ShowPositionBottom ? "bottom" : "none";
   p.time.month_side = c0.ShowTimelineLeft === false && c0.ShowTimelineRight ? "right" : c0.ShowTimelineLeft && c0.ShowTimelineRight ? "both" : "left";

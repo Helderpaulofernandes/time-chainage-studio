@@ -114,6 +114,35 @@ export function download(name, data, type = "application/octet-stream") {
 }
 export function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
+// Fields a label can show, for the "Insert field" picker in the activity and style panels: [token, name]
+export const LABEL_FIELDS = [["{name}", "Name"], ["{code}", "Activity ID"], ["{style}", "Style name"], ["{wbs}", "WBS / group"], ["{dur}", "Duration (days)"],
+  ["{start}", "Start"], ["{finish}", "Finish"], ["{ch0}", "From chainage"], ["{ch1}", "To chainage"], ["{qty}", "Quantity"], ["{qty_unit}", "Quantity unit"],
+  ["{rate}", "Rate"], ["{rate_unit}", "Rate unit"]];
+// Put a field into label text at the caret (or at the end), with a space either side where needed.
+export function insertToken(text, token, at = null) {
+  const s = String(text ?? ""), i = at == null || at < 0 || at > s.length ? s.length : at, a = s.slice(0, i), b = s.slice(i);
+  const ins = (a && !/\s$/.test(a) ? " " : "") + token + (b && !/^\s/.test(b) ? " " : "");
+  return { text: a + ins + b, caret: a.length + ins.length };
+}
+
+// Width of chart text in px. Measured with the page's font when a browser is there (so label fitting matches the
+// font really drawn, Plex or a fallback); in Node (tests) or when canvas is blocked it falls back to 0.55 × size a character.
+let measure;
+const widths = new Map();
+export function textWidth(s, size, weight = 400) {
+  s = String(s ?? ""); if (!s) return 0;
+  if (measure === undefined) { try { measure = typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null; } catch (e) { measure = null; } }
+  if (!measure) return s.length * size * 0.55;
+  const key = weight + "|" + s; let w = widths.get(key);
+  if (w == null) {
+    measure.font = `${weight} 100px "IBM Plex Sans Condensed", "Arial Narrow", Arial, sans-serif`;
+    w = measure.measureText(s).width / 100; if (widths.size > 5000) widths.clear(); widths.set(key, w);
+  }
+  return w * size;
+}
+// call when the web fonts finish loading: widths measured with a fallback font are out of date
+export function resetTextWidths() { widths.clear(); }
+
 // Label template: {name} {code} {style} {rate} {rate_unit} {qty} {dur} {start} {finish} {ch0} {ch1} {wbs}
 export function labelText(tpl, a, p, styleName) {
   const s = tms(a.start), f = tms(a.finish);
@@ -125,4 +154,25 @@ export function labelText(tpl, a, p, styleName) {
     ch0: chFmt(p, a.ch0_m), ch1: chFmt(p, a.ch1_m),
   };
   return String(tpl || "{name}").replace(/\{(\w+)\}/g, (m, k) => (k in map ? map[k] : m)).replace(/\s+·\s*$/, "").trim();
+}
+
+// One "Import programme…" picker for every kind of file: which import does this file need?
+// text: the file's first few kB (or all of it); used when the extension does not settle it.
+// Returns "xer" (P6), "msp" (Microsoft Project XML), "mpp" (a .mpp file, which a browser cannot read), "excel",
+// "tchart" (TurboChart), "json" (a Time-Chainage Studio project file) or null.
+export function importKind(name, text = "") {
+  const ext = (String(name).match(/\.([a-z0-9]+)$/i) || [])[1]?.toLowerCase() || "", t = String(text || "").replace(/^﻿/, "").trimStart();
+  if (ext === "xer" || t.startsWith("ERMHDR")) return "xer";
+  if (ext === "mpp") return "mpp";
+  if (["xlsx", "xlsm", "xls"].includes(ext)) return "excel";
+  if (ext === "tchart") return "tchart";
+  if (ext === "xml" || t.startsWith("<?xml") || t.startsWith("<Project")) return "msp";
+  if (ext === "json" || t.startsWith("{")) return /"datasets"\s*:/.test(t) && /"activities"\s*:/.test(t) ? "json" : /"DataSets"\s*:|"Tasks"\s*:/.test(t) ? "tchart" : "json";
+  return null;
+}
+// The same message after every import: "Imported 412 activities into Current."
+export function importedText(n, into) {
+  const list = [].concat(into || []).filter(Boolean);
+  const where = list.length > 1 ? `${list.length} data sets` : list.length ? list[0] : "a new data set";
+  return `Imported ${Number(n).toLocaleString("en")} activit${n === 1 ? "y" : "ies"} into ${where}.`;
 }

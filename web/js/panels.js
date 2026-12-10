@@ -1,9 +1,10 @@
 // Dialogs for the chart layout features: axes and dates, broken chainage, equations, side columns, lines / tracks,
 // crews and links; bands; resources; progress lines; rate sheets; Microsoft Project import.
-import { h, $, uid, tms, tstr, dstr, chToM, mToCh, chFmt, chName, niceDate, DAY, field } from "./util.js";
-import { modal } from "./dialogs.js";
+import { h, $, uid, tms, tstr, dstr, chToM, mToCh, chFmt, chName, niceDate, DAY, field, importedText } from "./util.js";
+import { modal, preload } from "./dialogs.js";
 import { BAND_KINDS, PALETTE, rowsOf, weekStart } from "./extras.js";
-import { makeActivity, makeStyle, newId } from "./core/model.js";
+import { makeActivity, makeStyle, newId, newProject, onScreen, showView, viewFromScreen, isCropped, TEXT_SIZES } from "./core/model.js";
+import { api } from "./api.js";
 import * as XER from "./core/xer.js";
 import * as MSP from "./core/mspdi.js";
 
@@ -12,13 +13,14 @@ const chk = (v, on, text) => h("label", { class: "chk" }, h("input", { type: "ch
 const clone = o => JSON.parse(JSON.stringify(o ?? null));
 
 // A small editable table. cols: [{ key, label, type: text|num|ch|select|check|color|date, opts, width }]
+// Each box has a name for screen readers, such as "Break 2 from": the row name comes from the add button ("Add a break").
 function rowsTable(p, list, cols, makeRow, addLabel) {
-  const box = h("div");
+  const box = h("div"), what = String(addLabel).replace(/^Add (an? )?(empty )?/i, ""), row = what[0].toUpperCase() + what.slice(1);
   const draw = () => {
     box.innerHTML = "";
     const tb = h("tbody");
-    list.forEach((r, i) => tb.append(h("tr", {}, ...cols.map(c => h("td", {}, cell(p, r, c))),
-      h("td", {}, h("button", { type: "button", class: "danger small", onclick: () => { list.splice(i, 1); draw(); } }, "Remove")))));
+    list.forEach((r, i) => tb.append(h("tr", {}, ...cols.map(c => { const x = cell(p, r, c); x.setAttribute("aria-label", `${row} ${i + 1} ${c.label.toLowerCase()}`); return h("td", {}, x); }),
+      h("td", {}, h("button", { type: "button", class: "danger small", "aria-label": `Remove ${what} ${i + 1}`, onclick: () => { list.splice(i, 1); draw(); } }, "Remove")))));
     box.append(h("table", { class: "grid-tbl" }, h("thead", {}, h("tr", {}, ...cols.map(c => h("th", {}, c.label)), h("th"))), tb),
       h("button", { type: "button", class: "small", onclick: () => { list.push(makeRow()); draw(); } }, addLabel));
   };
@@ -35,14 +37,18 @@ function cell(p, r, c) {
   if (c.type === "date") return h("input", { type: "date", value: (r[c.key] || "").slice(0, 10), onchange: e => on(e.target.value) });
   return h("input", { value: r[c.key] ?? "", style: c.width ? `width:${c.width}` : "", onchange: e => on(e.target.value) });
 }
+// An inline note beside the control that was used (dialogs sit above the page, so a toast would be hidden behind them)
+const say = el => (text, kind = "") => { el.textContent = text || ""; el.className = "msg " + kind; };
 function fileText(input) { const f = input.files[0]; return f ? f.text() : Promise.resolve(""); }
 
 // ------------------------------------------------------------------ chart layout and axes
-export function chartLayout(app) {
+// opts.focus: "time" puts the cursor in the date columns' settings (double-clicking the time axis opens this)
+export function chartLayout(app, opts = {}) {
   const p = app.p, c = p.chainage, t = p.time, v = p.view;
   const w = { axis: c.axis || "both", repeat: c.repeat_days || 0, mon: t.month_side || "left", per: t.period_labels || "weeks", perSide: t.period_side || "right",
-    origin: (t.period_origin || t.start || "").slice(0, 10), breaks: clone(c.breaks || []), eqs: clone(c.equations || []), cols: clone(p.side_cols || []),
-    tracks: clone(p.tracks || []), crews: !!v.show_crews, crewBy: v.crew_by || "crew", route: v.link_route || "straight", lfilter: v.link_filter || "all" };
+    origin: (t.period_origin || t.start || "").slice(0, 10), ppd: t.px_per_day, breaks: clone(c.breaks || []), eqs: clone(c.equations || []), cols: clone(p.side_cols || []),
+    tracks: clone(p.tracks || []), crews: !!v.show_crews, crewBy: v.crew_by || "crew", route: v.link_route || "straight", lfilter: v.link_filter || "all",
+    textScale: String(v.text_scale || 1), declutter: v.label_declutter !== false };
   const ch = chName(p);
   modal({
     title: "Chart layout and axes", wide: true,
@@ -53,10 +59,15 @@ export function chartLayout(app) {
           h("fieldset", {}, h("legend", {}, "Axes and dates"),
             h("div", { class: "row2" }, field(`${ch[0].toUpperCase() + ch.slice(1)} scale`, sel([["both", "Top and bottom"], ["top", "Top only"], ["bottom", "Bottom only"], ["none", "None"]], w.axis, set("axis"))),
               field("Repeat the scale every (days)", h("input", { type: "number", min: 0, step: 1, value: w.repeat, onchange: e => (w.repeat = +e.target.value || 0) }), "0 = off. Handy on long charts.")),
-            h("div", { class: "row2" }, field("Month column", sel([["left", "Left"], ["right", "Right"], ["both", "Both sides"]], w.mon, set("mon"))),
+            h("div", { class: "row2" }, field("Month column", Object.assign(sel([["left", "Left"], ["right", "Right"], ["both", "Both sides"]], w.mon, set("mon")), { autofocus: opts.focus === "time" })),
               field("Period column", sel([["weeks", "Week numbers"], ["months", "Months since the start (M1, M2…)"], ["years", "Project years (Y1, Y2…)"], ["none", "None"]], w.per, set("per")))),
             h("div", { class: "row2" }, field("Period column side", sel([["right", "Right"], ["left", "Left"]], w.perSide, set("perSide"))),
-              field("Count months / years from", h("input", { type: "date", value: w.origin, onchange: e => (w.origin = e.target.value) }), "For example the date of award or NTP."))),
+              field("Count months / years from", h("input", { type: "date", value: w.origin, onchange: e => (w.origin = e.target.value) }), "For example the date of award or NTP.")),
+            h("div", { class: "row2" }, field("Export scale (px per day)", h("input", { id: "cl-ppd", type: "number", min: 0.05, step: "any", value: w.ppd, onchange: e => (w.ppd = +e.target.value > 0 ? +e.target.value : w.ppd) }),
+                "Used by Export chart as SVG. Zooming on screen does not change it."),
+              h("div", { class: "btns", style: "align-self:center" }, h("button", { type: "button", class: "small", onclick: () => { w.ppd = +(app.ppd || t.px_per_day).toFixed(3); $("#cl-ppd", el).value = w.ppd; } }, "Use the zoom on screen"))),
+            h("div", { class: "row2" }, field("Text size", sel(TEXT_SIZES, w.textScale, set("textScale")), "All chart text on screen and in Export chart as SVG. The page has its own setting in Page layout."),
+              h("div", { style: "align-self:center" }, chk(w.declutter, set("declutter"), "Move labels apart so they do not overlap")))),
           h("fieldset", {}, h("legend", {}, "Crews and logic links"),
             chk(w.crews, set("crews"), "Join each crew's activities into a stepped line (work, move, work)"),
             field("A crew is", sel([["crew", "The activity's Crew field"], ["wbs", "The WBS / group"], ["style", "The style"]], w.crewBy, set("crewBy"))),
@@ -81,11 +92,11 @@ export function chartLayout(app) {
       drawTracks();
     },
     buttons: [{ label: "Cancel" }, { label: "Apply", primary: true, onClick: ({ close }) => {
-      app.commit();
+      app.commit("Chart layout");
       Object.assign(c, { axis: w.axis, repeat_days: w.repeat, breaks: w.breaks.filter(b => b.from_m != null && b.to_m != null && b.from_m !== b.to_m), equations: w.eqs.filter(e => e.at_m != null && e.value_m != null) });
-      Object.assign(t, { month_side: w.mon, period_labels: w.per, period_side: w.perSide, period_origin: w.origin || null });
+      Object.assign(t, { px_per_day: w.ppd, month_side: w.mon, period_labels: w.per, period_side: w.perSide, period_origin: w.origin || null });
       p.side_cols = w.cols.filter(s => s.name); p.tracks = w.tracks.filter(x => x.name);
-      Object.assign(v, { show_crews: w.crews, crew_by: w.crewBy, link_route: w.route, link_filter: w.lfilter });
+      Object.assign(v, { show_crews: w.crews, crew_by: w.crewBy, link_route: w.route, link_filter: w.lfilter, text_scale: +w.textScale || 1, label_declutter: w.declutter });
       close(); app.changed();
     } }],
   });
@@ -101,7 +112,7 @@ export function bandsDialog(app) {
       el.append(h("p", { class: "hint" }, `Bands run along the ${chName(p)} like the chart: a long section, quantities by section, package extents, a schematic plan or a coloured strip. Paste the data from Excel (copy the cells) or type it; ${chName(p)} values are in the project unit or as stations.`), box,
         h("div", { class: "btns" }, ...Object.entries(BAND_KINDS).map(([k, d]) => h("button", { type: "button", class: "small", onclick: () => { list.push({ id: uid("band_"), kind: k, name: d.name.split(" (")[0], position: k === "profile" || k === "plan" ? "above" : "below", show: true, data: "" }); draw(); } }, "Add " + d.name.split(" (")[0].toLowerCase()))));
       const draw = () => {
-        box.innerHTML = "";
+        const p = app.p; box.innerHTML = "";
         if (!list.length) box.append(h("p", { class: "hint" }, "No bands yet."));
         list.forEach((b, i) => {
           const d = BAND_KINDS[b.kind] || {}, ta = h("textarea", { rows: 5, style: "width:100%;font-family:var(--mono,monospace)", oninput: e => (b.data = e.target.value) }, b.data || "");
@@ -114,14 +125,17 @@ export function bandsDialog(app) {
               field("Where", sel([["above", "Above the chart"], ["below", "Below the chart"]], b.position, val => (b.position = val))),
               field("Height (px)", h("input", { type: "number", min: 16, value: b.height || d.h, onchange: e => (b.height = +e.target.value || null) })),
               h("div", { class: "btns", style: "align-self:end" }, chk(b.show !== false, on => (b.show = on), "Show"),
-                h("button", { type: "button", class: "small", disabled: i === 0, onclick: () => { list.splice(i - 1, 0, list.splice(i, 1)[0]); draw(); } }, "↑"),
-                h("button", { type: "button", class: "small", disabled: i === list.length - 1, onclick: () => { list.splice(i + 1, 0, list.splice(i, 1)[0]); draw(); } }, "↓"),
-                h("button", { type: "button", class: "danger small", onclick: () => { list.splice(i, 1); draw(); } }, "Remove"))),
+                h("button", { type: "button", class: "small", disabled: i === 0, "aria-label": `Move ${b.name || d.name || "band"} up`, title: "Move up", onclick: () => { list.splice(i - 1, 0, list.splice(i, 1)[0]); draw(); refocusBand(i - 1, "up"); } }, "↑"),
+                h("button", { type: "button", class: "small", disabled: i === list.length - 1, "aria-label": `Move ${b.name || d.name || "band"} down`, title: "Move down", onclick: () => { list.splice(i + 1, 0, list.splice(i, 1)[0]); draw(); refocusBand(i + 1, "down"); } }, "↓"),
+                h("button", { type: "button", class: "danger small", "aria-label": `Remove ${b.name || d.name || "band"}`, onclick: () => { list.splice(i, 1); draw(); } }, "Remove"))),
             b.kind === "plan" ? null : h("div", {}, h("small", { class: "hint" }, d.help), ta,
               h("label", { class: "small" }, "or load a CSV file ", h("input", { type: "file", accept: ".csv,.txt,.tsv", onchange: async e => { b.data = await fileText(e.target); ta.value = b.data; } }))),
             ...extra));
         });
       };
+      // after a move, keep the focus on the same arrow of the band that moved (or the other arrow at the end of the list)
+      const refocusBand = (i, dir) => { const fs = box.querySelectorAll("fieldset")[i]; if (!fs) return; const b = fs.querySelector(`button[title="Move ${dir}"]`);
+        (b && !b.disabled ? b : fs.querySelector(`button[title="Move ${dir === "up" ? "down" : "up"}"]`))?.focus(); };
       draw();
     },
     buttons: [{ label: "Cancel" }, { label: "Apply", primary: true, onClick: ({ close }) => { app.commit(); p.bands = list; close(); app.changed(); } }],
@@ -151,30 +165,32 @@ export function resourcesDialog(app) {
             h("p", { class: "hint" }, "Uses the resource assignments (budgeted units) of the activities in the main data set, matched by Activity ID, spread evenly over each assignment's dates."),
             field("XER file", h("input", { type: "file", id: "rs-xer", accept: ".xer" })),
             field("One series per", Object.assign(sel([["type", "Resource type (labour, plant, material)"], ["resource", "Resource"]], "type", null), { id: "rs-by" })),
-            h("button", { type: "button", id: "rs-go-xer" }, "Read the assignments")),
+            h("button", { type: "button", id: "rs-go-xer" }, "Read the assignments"), h("p", { id: "rs-xer-msg", class: "msg", role: "status" })),
           h("fieldset", {}, h("legend", {}, "Paste from Excel"),
             h("p", { class: "hint" }, "First row: Week, then one heading per series (Labour h, Plant, Water kL). Then one row per week: the week's date and the numbers."),
             h("textarea", { id: "rs-paste", rows: 6, style: "width:100%" }),
-            h("button", { type: "button", id: "rs-go-paste" }, "Add the pasted series"))));
+            h("button", { type: "button", id: "rs-go-paste" }, "Add the pasted series"), h("p", { id: "rs-paste-msg", class: "msg", role: "status" }))));
       draw();
       $("#rs-go-paste", el).onclick = () => {
-        const rows = rowsOf($("#rs-paste", el).value); if (rows.length < 2) return app.toast("Paste a heading row and at least one week.");
+        const note = say($("#rs-paste-msg", el));
+        const rows = rowsOf($("#rs-paste", el).value); if (rows.length < 2) return note("Paste a heading row and at least one week.", "err");
         const head = rows[0];
         head.slice(1).forEach((name, i) => {
           const s = { id: uid("rs_"), name: name || `Series ${i + 1}`, unit: "", colour: PALETTE[(rs.series.length) % PALETTE.length], values: {}, show: true };
           for (const r of rows.slice(1)) { const d = readDate(r[0]); const n = +String(r[i + 1] || "").replace(/,/g, ""); if (d && !isNaN(n)) s.values[d] = (s.values[d] || 0) + n; }
           rs.series.push(s);
         });
-        rs.panel.show = true; draw(); app.toast("Series added. Apply to show them.");
+        rs.panel.show = true; draw(); note(`${head.length - 1} series added. Choose Apply to show them.`, "ok");
       };
       $("#rs-go-xer", el).onclick = async () => {
-        const f = $("#rs-xer", el).files[0]; if (!f) return app.toast("Choose an XER file first.");
-        const x = XER.parse(new Uint8Array(await f.arrayBuffer())), by = $("#rs-by", el).value;
-        const series = resourcesFromXer(p, x, by); if (!series.length) return app.toast("No resource assignments matched the activities in the main data set.");
-        rs.series = rs.series.filter(s => !s.from_xer).concat(series); rs.panel.show = true; draw(); app.toast(`${series.length} series read. Apply to show them.`);
+        const note = say($("#rs-xer-msg", el));
+        const f = $("#rs-xer", el).files[0]; if (!f) return note("Choose an XER file first.", "err");
+        let x; try { x = XER.parse(new Uint8Array(await f.arrayBuffer())); } catch (err) { return note("Could not read that XER file: " + err.message, "err"); }
+        const series = resourcesFromXer(p, x, $("#rs-by", el).value); if (!series.length) return note("No resource assignments matched the activities in the main data set.", "err");
+        rs.series = rs.series.filter(s => !s.from_xer).concat(series); rs.panel.show = true; draw(); note(`${series.length} series read. Choose Apply to show them.`, "ok");
       };
     },
-    buttons: [{ label: "Cancel" }, { label: "Apply", primary: true, onClick: ({ close }) => { app.commit(); p.resources = rs; close(); app.changed(); } }],
+    buttons: [{ label: "Cancel" }, { label: "Apply", primary: true, onClick: ({ close }) => { app.commit("Resource histogram"); p.resources = rs; close(); app.changed(); } }],
   });
 }
 function readDate(v) {
@@ -248,20 +264,20 @@ export function rateSheetDialog(app) {
       const ci = { name: col("name", "activity", "description"), style: col("style", "code", "type"), from: col("from", "start ch", "ch from"), to: col("to", "end ch", "ch to"), start: col("start date", "start"), rate: col("rate", "m/day", "ft/day", "productivity"), dpw: col("days", "work days"), crew: col("crew"), track: col("line", "track") };
       if (ci.from < 0 || ci.to < 0 || ci.start < 0 || ci.rate < 0) return setMsg("The headings need at least From, To, Start and Rate.", "err");
       const ds = { id: newId("ds_"), name: $("#rt-name", dlg).value || "Rate sketch", source: "rate-sheet" };
-      const lenU = p.chainage.unit === "ft" || p.chainage.unit === "mi" ? 0.3048 : 1, acts = [];
+      const lenU = p.chainage.unit === "ft" || p.chainage.unit === "mi" ? 0.3048 : 1, acts = [], newStyles = [];
       rows.slice(1).forEach((r, i) => {
         const c0 = chToM(p, r[ci.from]), c1 = chToM(p, r[ci.to]), d = readDate(r[ci.start]), rate = +String(r[ci.rate] || "").replace(/,/g, "");
         if (c0 == null || c1 == null || !d || !(rate > 0)) return;
         const dpw = ci.dpw >= 0 ? +r[ci.dpw] || p.time.work_days_per_week || 7 : p.time.work_days_per_week || 7;
         const work = Math.abs(c1 - c0) / lenU / rate, cal = work * 7 / dpw, s = tms(d + "T00:00");
         let code = String((ci.style >= 0 && r[ci.style]) || "RATE").trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").slice(0, 24) || "RATE";
-        if (!p.styles.some(st => st.code === code)) p.styles.push(makeStyle(code, code.replace(/_/g, " "), "line", PALETTE[p.styles.length % PALETTE.length]));
+        if (!p.styles.some(st => st.code === code) && !newStyles.some(st => st.code === code)) newStyles.push(makeStyle(code, code.replace(/_/g, " "), "line", PALETTE[(p.styles.length + newStyles.length) % PALETTE.length]));
         acts.push(makeActivity(ds.id, `R${String(i + 1).padStart(3, "0")}`, (ci.name >= 0 && r[ci.name]) || `Row ${i + 1}`, tstr(s), tstr(s + Math.max(cal, 1 / 24) * DAY), c0, c1, code,
           { qty: Math.round(Math.abs(c1 - c0) / lenU), qty_unit: lenU === 1 ? "m" : "ft", rate, rate_unit: lenU === 1 ? "m/day" : "ft/day", crew: ci.crew >= 0 ? r[ci.crew] || "" : "", track: ci.track >= 0 ? r[ci.track] || "" : "", notes: "From a rate sheet" }));
       });
       if (!acts.length) return setMsg("No rows could be read. Check the From, To, Start and Rate columns.", "err");
-      app.commit(); p.datasets.push(ds); p.activities.push(...acts); p.view.compare_dataset = p.view.main_dataset === ds.id ? null : p.view.compare_dataset;
-      close(); app.changed(); app.toast(`${acts.length} activities in "${ds.name}". Choose it in Show or Compare with.`);
+      app.commit(`Rate sheet "${ds.name}"`); p.styles.push(...newStyles); p.datasets.push(ds); p.activities.push(...acts); p.view.compare_dataset = p.view.main_dataset === ds.id ? null : p.view.compare_dataset;
+      close(); app.changed(); app.toast(`${acts.length} activities in the data set "${ds.name}". Choose it under Data set or Compare with.`, { undo: true });
     } }],
   });
 }
@@ -278,8 +294,9 @@ export function fitToData(p, acts) {
 }
 
 // ------------------------------------------------------------------ Microsoft Project XML import
-export function msProjectDialog(app) {
-  const p = app.p;
+// With no project open, the import makes a new one, but only when Import is pressed (Cancel leaves nothing behind).
+export function msProjectDialog(app, file = null) {
+  const host = !app.p, p = app.p || newProject("MS Project import", "rail");
   let d = null;
   // the form's state, by name (an MS Project data set remembers the settings it was imported with)
   const prev = p.datasets.filter(x => x.source === "msproject");
@@ -288,9 +305,13 @@ export function msProjectDialog(app) {
   modal({
     title: "Import from Microsoft Project (XML)", wide: true,
     body: el => {
-      const map = h("div");
+      const map = h("div"), fmsg = h("p", { class: "msg", role: "status" });
       el.append(h("p", { class: "hint" }, "In Microsoft Project use File → Save As → XML Format (*.xml), then choose that file here. (A .mpp file cannot be read by a browser.) Summary tasks are left out; links come across. Choose an existing MS Project data set to update it: tasks are matched by their unique ID, and what you set here (labels, crews, lines, columns) is kept."),
-        field("MS Project XML file", h("input", { type: "file", accept: ".xml", onchange: async e => { try { d = MSP.parse(await e.target.files[0].text()); m.name = d.name || "MS Project"; drawMap(); } catch (err) { app.toast(err.message); } } })), map);
+        field("MS Project XML file", h("input", { type: "file", id: "msp-file", accept: ".xml", onchange: async e => {
+          fmsg.textContent = ""; fmsg.className = "msg"; d = null; map.innerHTML = "";
+          try { d = MSP.parse(await e.target.files[0].text()); m.name = d.name || "MS Project"; drawMap(); }
+          catch (err) { fmsg.textContent = "Could not read that file: " + err.message; fmsg.className = "msg err"; } } })), fmsg, map);
+      if (file) preload($("#msp-file", el), file);
       const drawMap = () => {
         map.innerHTML = "";
         const fl = [["", "Not used"], ...d.fields.map(f => [f.id, f.label]), ["wbs", "WBS"], ["name", "Task name"]];
@@ -315,67 +336,72 @@ export function msProjectDialog(app) {
               m.into ? null : field("Data set name", h("input", { value: m.name, oninput: e => (m.name = e.target.value) })))));
       };
     },
-    buttons: [{ label: "Cancel" }, { label: "Import", primary: true, onClick: ({ close, setMsg }) => {
+    buttons: [{ label: "Cancel" }, { label: "Import", primary: true, onClick: async ({ close, setMsg }) => {
       if (!d) return setMsg("Choose the XML file first.", "err");
       if (!m.ch_start && !m.ch_end && m.skip_without_chainage) return setMsg("Choose the fields that hold the start and end chainage, or untick 'Leave out tasks with no chainage'.", "err");
       const { into, name, ...mapping } = m;
       if (into) {
         const ds = p.datasets.find(x => x.id === into);
-        app.commit(); const rp = MSP.sync(p, d, mapping, into); ds.msp = mapping;
+        app.commit(`Update "${ds.name}" from MS Project`); const rp = MSP.sync(p, d, mapping, into); ds.msp = mapping;
         close(); app.changed();
-        app.toast(`Updated "${ds.name}": ${rp.added.length} added, ${rp.changed.length} changed, ${rp.removed.length} removed, ${rp.unchanged} unchanged.`);
+        app.toast(`Updated "${ds.name}": ${rp.added.length} added, ${rp.changed.length} changed, ${rp.removed.length} removed, ${rp.unchanged} unchanged.`, { undo: true });
         return;
       }
       const ds = { id: newId("ds_"), name: name || "MS Project", source: "msproject", msp: mapping };
       const r = MSP.toActivities(d, mapping, p, ds.id);
       if (!r.activities.length) return setMsg(`No tasks came across (${r.skipped.no_chainage} had no chainage). Check the chainage fields.`, "err");
-      app.commit(); const empty = !p.activities.length;
+      const said = importedText(r.activities.length, ds.name) + (r.skipped.no_chainage ? ` ${r.skipped.no_chainage} without chainage were left out.` : "");
+      if (!host) app.commit("MS Project import");
+      const empty = !p.activities.length;
+      if (host) { p.datasets = []; p.name = p.meta.title = d.name || "MS Project import"; }
       p.datasets.push(ds); p.styles.push(...r.new_styles); p.activities.push(...r.activities); p.view.main_dataset = ds.id;
       if (empty) fitToData(p, r.activities);
-      close(); app.changed();
-      app.toast(`${r.activities.length} activities imported${r.skipped.no_chainage ? `, ${r.skipped.no_chainage} without chainage left out` : ""}. Links: ${r.activities.reduce((n, a) => n + (a.links || []).length, 0)}.`);
+      if (host) { const np = await api.put(p); close(); app.open(np, true); app.toast(said); return; }
+      close(); app.changed(); app.toast(said, { undo: true });
     } }],
   });
 }
 
 // ------------------------------------------------------------------ saved views
 // A view is a named stretch of chainage and dates, with some styles hidden (TurboChart calls these charts).
-export function currentView(p, name) {
-  return { id: uid("v_"), name, ch_from: p.chainage.start_m, ch_to: p.chainage.end_m, t_from: p.time.start, t_to: p.time.finish,
-    hidden_styles: [...(p.view.hidden_styles || [])], orientation: p.time.orientation, dataset: p.view.main_dataset };
-}
-export function applyView(p, v) {
-  if (v.ch_from != null && v.ch_to != null && v.ch_to > v.ch_from) Object.assign(p.chainage, { start_m: v.ch_from, end_m: v.ch_to });
-  if (v.t_from && v.t_to && v.t_to > v.t_from) Object.assign(p.time, { start: v.t_from.slice(0, 10), finish: v.t_to.slice(0, 10) });
-  if (v.orientation) p.time.orientation = v.orientation;
-  p.view.hidden_styles = [...(v.hidden_styles || [])];
-  if (v.dataset && p.datasets.some(d => d.id === v.dataset)) p.view.main_dataset = v.dataset;
-  p.view.current_view = v.id;
+// Showing one crops what is on screen (p.view.window); the project's own chainage and dates stay as they are.
+export const currentView = (p, name, ppd = null) => viewFromScreen(p, name, ppd);
+export const applyView = (p, v) => showView(p, v);
+// Show a saved view by id, or the whole project when id is empty. One undo step.
+export function pickView(app, id) {
+  const p = app.p, v = id ? (p.views || []).find(x => x.id === id) : null; if (id && !v) return;
+  app.commit(v ? `Show "${v.name}"` : "Show the whole project"); showView(p, v);
+  if (v && v.ppd) app.setZoom(v.ppd);
+  app.changed(); app.toast(v ? `Showing "${v.name}". Choose Whole project to see everything again.` : "Showing the whole project.");
 }
 export function viewsDialog(app) {
-  const p = app.p;
+  // app.p is read afresh each time: Undo in a message inside this dialog swaps in a restored copy of the project
   modal({
     title: "Saved views", wide: true,
     body: el => {
       const box = h("div");
       const draw = () => {
         box.innerHTML = "";
-        const views = p.views || [];
-        if (!views.length) box.append(h("p", { class: "hint" }, "No saved views yet."));
-        else box.append(h("table", { class: "grid-tbl" }, h("thead", {}, h("tr", {}, ...["Name", chName(p), "Dates", "Hidden styles", ""].map(x => h("th", {}, x)))),
-          h("tbody", {}, ...views.map((v, i) => h("tr", {},
-            h("td", {}, h("input", { value: v.name, onchange: e => { app.commit(); v.name = e.target.value; app.changed(false); } })),
+        const views = p.views || [], whole = !isCropped(p) && !p.view.current_view;
+        const showBtn = (on, fn) => h("button", { type: "button", class: "small" + (on ? "" : " primary"), disabled: on, onclick: () => { fn(); draw(); } }, on ? "Showing" : "Show");
+        box.append(h("table", { class: "grid-tbl" }, h("thead", {}, h("tr", {}, ...["Name", chName(p), "Dates", "Hidden styles", ""].map(x => h("th", {}, x)))),
+          h("tbody", {},
+            h("tr", {}, h("td", {}, h("b", {}, "Whole project")), h("td", {}, `${chFmt(p, p.chainage.start_m)} – ${chFmt(p, p.chainage.end_m)}`),
+              h("td", {}, `${niceDate(tms(p.time.start))} – ${niceDate(tms(p.time.finish))}`), h("td", {}, "–"), h("td", {}, h("div", { class: "btns" }, showBtn(whole, () => pickView(app, ""))))),
+            ...views.map((v, i) => h("tr", {},
+            h("td", {}, h("input", { value: v.name, "aria-label": "View name", onchange: e => { app.commit("Rename view"); v.name = e.target.value; app.changed(); } })),
             h("td", {}, `${chFmt(p, v.ch_from)} – ${chFmt(p, v.ch_to)}`),
             h("td", {}, `${niceDate(tms(v.t_from))} – ${niceDate(tms(v.t_to))}`),
             h("td", {}, String((v.hidden_styles || []).length)),
             h("td", {}, h("div", { class: "btns" },
-              h("button", { type: "button", class: "small primary", onclick: () => { app.commit(); applyView(p, v); app.changed(); draw(); app.toast(`Showing "${v.name}"`); } }, p.view.current_view === v.id ? "Showing" : "Show"),
-              h("button", { type: "button", class: "small", onclick: () => { app.commit(); Object.assign(v, { ...currentView(p, v.name), id: v.id }); app.changed(false); draw(); } }, "Update to what's on screen"),
-              h("button", { type: "button", class: "danger small", onclick: () => { app.commit(); views.splice(i, 1); app.changed(false); draw(); } }, "Delete"))))))));
+              showBtn(p.view.current_view === v.id, () => pickView(app, v.id)),
+              h("button", { type: "button", class: "small", onclick: () => { app.commit("Update view"); Object.assign(v, { ...viewFromScreen(p, v.name, app.ppd), id: v.id }); app.changed(); draw(); } }, "Update to what's on screen"),
+              h("button", { type: "button", class: "danger small", onclick: () => { app.commit(`Delete view "${v.name}"`); views.splice(i, 1); if (p.view.current_view === v.id) p.view.current_view = null; app.changed(); draw(); app.toast(`View "${v.name}" deleted.`, { undo: true, after: draw }); } }, "Delete"))))))));
+        if (!views.length) box.append(h("p", { class: "hint" }, "No saved views yet."));
       };
-      el.append(h("p", { class: "hint" }, "A view keeps a stretch of chainage, a date range and which styles are hidden, so you can switch between the whole job and close-ups. Page layout chart blocks can each show a saved view. TurboChart charts come in as views."), box,
-        h("div", { class: "row2" }, field("Name for the view on screen", h("input", { id: "sv-name", value: "View " + ((p.views || []).length + 1) })),
-          h("div", { class: "btns", style: "align-self:end" }, h("button", { type: "button", onclick: () => { app.commit(); (p.views ||= []).push(currentView(p, $("#sv-name", el).value || "View")); app.changed(false); draw(); } }, "Save the current view"))));
+      el.append(h("p", { class: "hint" }, "A view keeps a stretch of chainage, a date range and which styles are hidden, so you can switch between the whole job and close-ups. Showing a view only changes what is on screen: the project's own chainage and dates stay the same. Page layout chart blocks can each show a saved view. TurboChart charts come in as views."), box,
+        h("div", { class: "row2" }, field("Name for the view on screen", h("input", { id: "sv-name", value: "View " + ((app.p.views || []).length + 1) })),
+          h("div", { class: "btns", style: "align-self:end" }, h("button", { type: "button", onclick: () => { const p = app.p; app.commit("Save view"); const v = viewFromScreen(p, $("#sv-name", el).value || "View", app.ppd); (p.views ||= []).push(v); if (isCropped(p)) p.view.current_view = v.id; app.changed(); draw(); } }, "Save the current view"))));
       draw();
     },
     buttons: [{ label: "Close" }],

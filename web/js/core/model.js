@@ -10,29 +10,33 @@ export const PRESETS = {
     LT("bridge", "Bridge", "box", "#6A4FA3", 3, false), LT("culvert", "Culvert", "box", "#6A4FA3", 3, false),
     LT("turnout", "Turnout", "triangle", "#996633", 4, false), LT("zone", "Work zone / track section", "band", "#8B0000", 1, false),
     LT("limit", "Contract / network limit", "bar", "#18262B", 1, true), LT("other", "Other", "diamond", "#5D6B70", 4, false)],
-    styles: [["RESLEEPER", "Re-sleepering", "line", "#002060"], ["DRAIN", "Drainage", "line", "#00B0F0"], ["BALLAST", "Ballast, lift & tamp", "line", "#FFC000"],
-      ["TAMP", "Tamp & regulate", "line", "#92D050"], ["RERAIL", "Re-railing", "line", "#C00000"], ["STRUC", "Structures", "line", "#C65911"],
-      ["SITE", "Site establishment", "block", "#548235"], ["POSS", "Possession", "block", "#B13A3A"]] },
+    styles: [["RESLEEPER", "Re-sleepering", "line", "#0072B2"], ["DRAIN", "Drainage", "line", "#2B8CC4", { dash: "dash" }], ["BALLAST", "Ballast, lift & tamp", "line", "#B07D00"],
+      ["TAMP", "Tamp & regulate", "line", "#009E73", { dash: "dashdot" }], ["RERAIL", "Re-railing", "line", "#A8508A", { width: 4 }], ["STRUC", "Structures", "line", "#6A3D9A", { dash: "dot" }],
+      ["SITE", "Site establishment", "block", "#737373"], ["POSS", "Possession", "block", "#8C564B", { fill_pattern: "hatch" }]] },
   road: { label: "Road", location_types: [
     LT("interchange", "Interchange", "trapezoid", "#C26A12", 1, true), LT("intersection", "Intersection", "circle", "#1F6E8C", 1, true),
     LT("bridge", "Bridge / overpass", "box", "#6A4FA3", 2, true), LT("culvert", "Culvert", "box", "#6A4FA3", 3, false),
     LT("wall", "Retaining wall", "band", "#7F6000", 3, false), LT("utility", "Utility crossing", "tick", "#B13A3A", 4, false),
     LT("access", "Property access", "tick", "#5D6B70", 4, false), LT("limit", "Project limit", "bar", "#18262B", 1, true), LT("other", "Other", "diamond", "#5D6B70", 4, false)],
-    styles: [["CLEAR", "Clear & grub", "line", "#548235"], ["EARTH", "Bulk earthworks", "block", "#C65911"], ["DRAIN", "Drainage", "line", "#00B0F0"],
-      ["SUBBASE", "Subbase", "line", "#7F7F7F"], ["BASE", "Basecourse", "line", "#404040"], ["ASPHALT", "Asphalt", "line", "#18262B"],
-      ["BRIDGE", "Bridge works", "block", "#6A4FA3"], ["TRAFFIC", "Traffic switch", "milestone", "#C00000"]] },
+    styles: [["CLEAR", "Clear & grub", "line", "#009E73"], ["EARTH", "Bulk earthworks", "block", "#B07D00"], ["DRAIN", "Drainage", "line", "#2B8CC4", { dash: "dash" }],
+      ["SUBBASE", "Subbase", "line", "#737373", { dash: "dot" }], ["BASE", "Basecourse", "line", "#404040", { dash: "dash" }], ["ASPHALT", "Asphalt", "line", "#18262B", { width: 4 }],
+      ["BRIDGE", "Bridge works", "block", "#6A3D9A"], ["TRAFFIC", "Traffic switch", "milestone", "#A8508A"]] },
   tunnel: { label: "Tunnel", location_types: [
     LT("portal", "Portal", "bar", "#18262B", 1, true), LT("shaft", "Shaft", "circle", "#1F6E8C", 1, true), LT("station", "Station box", "band", "#1F6E8C", 1, true),
     LT("xp", "Cross passage", "tick", "#C26A12", 2, false), LT("geology", "Geology / fault zone", "band", "#B13A3A", 3, false),
     LT("vent", "Ventilation / services", "box", "#6A4FA3", 3, false), LT("other", "Other", "diamond", "#5D6B70", 4, false)],
-    styles: [["TBM", "TBM drive", "line", "#002060"], ["DNB", "Drill & blast / roadheader", "line", "#C65911"], ["LINING", "Lining", "line", "#7F7F7F"],
-      ["INVERT", "Invert", "line", "#404040"], ["XP", "Cross passage construction", "block", "#C26A12"], ["FITOUT", "Fit-out", "line", "#548235"],
-      ["TBMLAUNCH", "TBM assembly / launch", "block", "#B13A3A"]] },
+    styles: [["TBM", "TBM drive", "line", "#0072B2"], ["DNB", "Drill & blast / roadheader", "line", "#B07D00", { dash: "dash" }], ["LINING", "Lining", "line", "#737373"],
+      ["INVERT", "Invert", "line", "#404040", { dash: "dash" }], ["XP", "Cross passage construction", "block", "#009E73"], ["FITOUT", "Fit-out", "line", "#A8508A", { dash: "dashdot" }],
+      ["TBMLAUNCH", "TBM assembly / launch", "block", "#6A3D9A", { fill_pattern: "hatch" }]] },
 };
 PRESETS.other = { label: "Other linear asset", location_types: PRESETS.road.location_types, styles: PRESETS.road.styles };
-// Colours given to new activity styles (imports), in order
-export const STYLE_PALETTE = ["#002060", "#00B0F0", "#FFC000", "#92D050", "#C00000", "#C65911", "#7030A0", "#548235", "#FF66CC",
-  "#996633", "#404040", "#1F8A86", "#8B0000", "#7F7F7F", "#E2C46B", "#4F81BD", "#A33F7A", "#2F8A55"];
+// Colours given to new activity styles (imports), in order. Based on the Okabe-Ito colour-blind-safe set, darkened so
+// each reads at 3:1 or better on white paper. Red is left out: it is kept for the app's own overlays (OVERLAY).
+export const STYLE_PALETTE = ["#0072B2", "#B07D00", "#009E73", "#A8508A", "#2B8CC4", "#6A3D9A", "#737373", "#8C564B", "#1F8A86", "#404040", "#5E8C31"];
+// The colour of the app's own overlays: playhead, logic links, chainage equations, new milestones, progress lines, pins
+export const OVERLAY = "#C00000";
+// Line types for styles, as SVG dash patterns
+export const DASHES = { solid: "", dash: "10 6", dot: "2 4", dashdot: "10 4 2 4" };
 // Chainage units: everything is stored in metres; these say how to show it.
 export const UNIT_FACTOR = { m: 1, km: 1000, ft: 0.3048, mi: 1609.344 };
 export const unitFactor = u => UNIT_FACTOR[u] || 1;
@@ -40,7 +44,7 @@ export const PAPER_MM = { A4: [297, 210], A3: [420, 297], A2: [594, 420], A1: [8
 
 export function makeStyle(code, name, kind = "line", colour = "#1F6E8C", extra = {}) {
   return { code, name, kind, colour, width: kind === "line" || kind === "bar" ? 3 : 1.5, dash: "solid", fill_opacity: kind === "block" || kind === "cut" || kind === "fill" ? 0.35 : 0.2,
-    label: { show: true, text: "{name}", follow_slope: true, position: "mid", side: "above", size: 11 },
+    label: { show: true, text: "{name}", follow_slope: true, position: "mid", side: "above", size: 11, in_colour: false },
     footprint: { enabled: false, length_m: 0, lag_days: 0, opacity: 0.18 }, legend: true, ...extra };
 }
 
@@ -51,13 +55,88 @@ function niceStep(span) {
 }
 
 export function defaultPage() {
-  return { paper: "A3", orientation: "landscape", margins_mm: { top: 10, right: 10, bottom: 10, left: 10 },
+  return { id: newId("pg_"), name: "Main sheet", order: 0, paper: "A3", orientation: "landscape", margins_mm: { top: 10, right: 10, bottom: 10, left: 10 }, text_scale: 1,
     blocks: [
       { id: "title", kind: "title", x: 0, y: 0, w: 0.72, h: 0.07, text: "{title}", font_size: 22, bold: true, border: false },
       { id: "titleblock", kind: "titleblock", x: 0.72, y: 0, w: 0.28, h: 0.07, border: true },
       { id: "chart", kind: "chart", x: 0, y: 0.08, w: 0.82, h: 0.92, border: true },
       { id: "legend", kind: "legend", x: 0.83, y: 0.08, w: 0.17, h: 0.6, border: true },
       { id: "notes", kind: "text", title: "Notes", show_title: true, shrink: true, x: 0.83, y: 0.69, w: 0.17, h: 0.31, text: "", font_size: 9, border: true }] };
+}
+
+// ------------------------------------------------------------------ page layouts
+// A project can hold several named page layouts (sheets). p.page is the one in use, so print, export and older code
+// keep working; p.layouts keeps the others. Each layout has an id, a name and an order (its place in the list).
+const IMPERIAL_PAPER = { A3: "Ledger", A1: "ANSI D" };
+const blk = (id, kind, x, y, w, hh, extra = {}) => ({ id, kind, x, y, w, h: hh, border: true, ...extra });
+export const PAGE_TEMPLATES = {
+  a3: { name: "chart sheet", paper: "A3", hint: "Title, title block, a large chart, legend and notes.", blocks: () => defaultPage().blocks },
+  a1: { name: "client issue", paper: "A1", hint: "A drawing sheet: a large chart with the legend beside it, and a strip along the bottom with the title, summary, logo and title block.",
+    blocks: () => [blk("chart", "chart", 0, 0, 0.84, 0.845), blk("legend", "legend", 0.85, 0, 0.15, 0.55),
+      blk("notes", "text", 0.85, 0.56, 0.15, 0.285, { title: "Notes", show_title: true, shrink: true, text: "", font_size: 10 }),
+      blk("title", "title", 0, 0.86, 0.4, 0.14, { text: "{title}\n{subtitle}", font_size: 28, bold: true }),
+      blk("summary", "summary", 0.41, 0.86, 0.18, 0.14, { font_size: 10 }), blk("logo", "image", 0.6, 0.86, 0.1, 0.14, { brand_logo: true }),
+      blk("titleblock", "titleblock", 0.71, 0.86, 0.29, 0.14)] },
+  weekly: { name: "weekly", paper: "A3", hint: "A chart with the legend, a three-month calendar, notes for the week and the title block.",
+    blocks: () => [blk("title", "title", 0, 0, 0.72, 0.07, { text: "{title} – weekly update", font_size: 20, bold: true, border: false }),
+      blk("titleblock", "titleblock", 0.72, 0, 0.28, 0.07), blk("chart", "chart", 0, 0.08, 0.78, 0.92), blk("legend", "legend", 0.79, 0.08, 0.21, 0.4),
+      blk("calendar", "calendar", 0.79, 0.49, 0.21, 0.24, { months: 3 }),
+      blk("notes", "text", 0.79, 0.74, 0.21, 0.26, { title: "This week", show_title: true, shrink: true, text: "", font_size: 9 })] },
+};
+// Paper for a template, in the project's units (Ledger and ANSI D for feet and miles)
+const tplPaper = (t, p) => (p && ["ft", "mi"].includes(p.chainage?.unit) ? IMPERIAL_PAPER[t.paper] || t.paper : t.paper);
+export const templateName = (key, p) => { const t = PAGE_TEMPLATES[key] || PAGE_TEMPLATES.a3; return `${tplPaper(t, p)} ${t.name}`; };
+// Every layout, in list order (the one in use is among them)
+export const layoutList = p => [p.page, ...(p.layouts || [])].filter(Boolean).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+// A name not used by another layout: "A3 weekly", "A3 weekly (2)"…
+export function uniqueLayoutName(p, base, except = null) {
+  const used = new Set(layoutList(p).filter(l => l.id !== except).map(l => String(l.name || "").toLowerCase())); base = String(base || "Sheet").trim() || "Sheet";
+  let n = base, i = 2; while (used.has(n.toLowerCase())) n = `${base} (${i++})`;
+  return n;
+}
+// Put the layout with this id in use. The one in use before goes back into p.layouts.
+export function switchLayout(p, id) {
+  if (!p.page || p.page.id === id) return !!p.page;
+  const i = (p.layouts || []).findIndex(l => l.id === id); if (i < 0) return false;
+  const next = p.layouts.splice(i, 1)[0]; p.layouts.push(p.page); p.page = next;
+  return true;
+}
+// A new layout from a template (a3, a1, weekly) or a copy of the one in use; it becomes the one in use.
+export function addLayout(p, { template = "a3", copy = false, name = "" } = {}) {
+  p.layouts ||= [];
+  const order = Math.max(...layoutList(p).map(l => l.order ?? 0)) + 1;
+  let pg;
+  if (copy) pg = { ...JSON.parse(JSON.stringify(p.page)), id: newId("pg_"), order };
+  else { const t = PAGE_TEMPLATES[template] || PAGE_TEMPLATES.a3; pg = { ...defaultPage(), id: newId("pg_"), order, paper: tplPaper(t, p), blocks: t.blocks() }; }
+  pg.name = uniqueLayoutName(p, name || (copy ? `${p.page.name} copy` : templateName(template, p)));
+  p.layouts.push(pg); switchLayout(p, pg.id);
+  return pg;
+}
+// Remove a layout; the last one cannot go. If it was in use, the next one in the list is put in use.
+export function removeLayout(p, id) {
+  const all = layoutList(p); if (all.length < 2 || !all.some(l => l.id === id)) return false;
+  if (p.page.id === id) { const i = all.findIndex(l => l.id === id); switchLayout(p, (all[i + 1] || all[i - 1]).id); }
+  p.layouts = p.layouts.filter(l => l.id !== id);
+  return true;
+}
+// Where a new block of w × h (fractions of the printable area) fits without covering another block: the first free
+// place, scanning left to right and top to bottom. If none is free, a smaller size is tried, then it is set just
+// down and right of the last block so it can still be seen (overlap: true).
+export function freeSpot(blocks, w = 0.25, hh = 0.15, gap = 0.01) {
+  const hit = (x, y, bw, bh) => blocks.some(b => x < b.x + b.w + gap - 1e-9 && b.x < x + bw + gap - 1e-9 && y < b.y + b.h + gap - 1e-9 && b.y < y + bh + gap - 1e-9);
+  const r3 = v => Math.round(v * 1000) / 1000;
+  for (let k = 0; k < 4; k++) {
+    const bw = r3(w * 0.75 ** k), bh = r3(hh * 0.75 ** k);
+    for (let j = 0; j * 0.01 <= 1 - bh + 1e-9; j++) for (let i = 0; i * 0.01 <= 1 - bw + 1e-9; i++) if (!hit(i * 0.01, j * 0.01, bw, bh)) return { x: r3(i * 0.01), y: r3(j * 0.01), w: bw, h: bh };
+  }
+  const last = blocks.at(-1);
+  return { x: r3(last ? Math.max(0, Math.min(1 - w, last.x + 0.03)) : 0), y: r3(last ? Math.max(0, Math.min(1 - hh, last.y + 0.03)) : 0), w, h: hh, overlap: true };
+}
+// Move a block by dx, dy (fractions of the printable area), kept on the sheet. Returns true if it moved.
+export function nudgeBlock(b, dx, dy) {
+  const r3 = v => Math.round(v * 1000) / 1000, x = r3(Math.min(1 - b.w, Math.max(0, b.x + dx))), y = r3(Math.min(1 - b.h, Math.max(0, b.y + dy)));
+  if (x === b.x && y === b.y) return false;
+  b.x = x; b.y = y; return true;
 }
 
 export function newProject(name = "Untitled", discipline = "rail", chStart = 0, chEnd = 10000, start = null, finish = null, unit = "km") {
@@ -73,11 +152,11 @@ export function newProject(name = "Untitled", discipline = "rail", chStart = 0, 
     locale: { date_order: unit === "ft" || unit === "mi" ? "mdy" : "dmy" },
     time: { start, finish, px_per_day: 2, orientation: "down", week_start: unit === "ft" || unit === "mi" ? 0 : 1, week_labels: "project", shade_weekends: false, work_days_per_week: 7, tz: "Australia/Melbourne" },
     location_types: JSON.parse(JSON.stringify(preset.location_types)), location_rows: 4,
-    styles: preset.styles.map(([c, n, k, col]) => makeStyle(c, n, k, col)),
+    styles: preset.styles.map(([c, n, k, col, x]) => makeStyle(c, n, k, col, x)),
     datasets: [{ id: ds, name: "Main", source: "manual" }],
-    view: { main_dataset: ds, compare_dataset: null, show_footprints: true, show_labels: true, show_time_markers: true, show_location_grid: true,
+    view: { main_dataset: ds, compare_dataset: null, compare_look: "dashed", text_scale: 1, label_declutter: true, window: null, current_view: null, show_footprints: true, show_labels: true, show_time_markers: true, show_location_grid: true,
       pause_on_shutdowns: false, corridor: corridorDefaults(), video: videoDefaults() },
-    sections: [], locations: [], time_markers: [], activities: [], productivities: [], page: { ...defaultPage(), paper: unit === "ft" || unit === "mi" ? "Ledger" : "A3" }, p6: null, header_image: null, brand: null,
+    sections: [], locations: [], time_markers: [], activities: [], productivities: [], page: { ...defaultPage(), paper: unit === "ft" || unit === "mi" ? "Ledger" : "A3" }, layouts: [], p6: null, header_image: null, brand: null,
   };
 }
 
@@ -115,6 +194,14 @@ export function normalise(p) {
     for (const [kk, vv] of Object.entries(ref)) if (!(kk in s)) s[kk] = vv;
     for (const sub of ["label", "footprint"]) for (const [kk, vv] of Object.entries(ref[sub])) if (!(kk in s[sub])) s[sub][kk] = vv;
   });
+  // page layouts: older files have one sheet with no id or name
+  if (!p.page || typeof p.page !== "object") p.page = base.page;
+  p.layouts = (Array.isArray(p.layouts) ? p.layouts : []).filter(l => l && typeof l === "object");
+  const dp = defaultPage();
+  [p.page, ...p.layouts].forEach((l, i) => {
+    for (const [kk, vv] of Object.entries(dp)) if (!(kk in l) || (kk === "id" && !l.id))
+      l[kk] = kk === "id" ? newId("pg_") : kk === "order" ? i : kk === "name" ? (i ? `Sheet ${i + 1}` : "Main sheet") : JSON.parse(JSON.stringify(vv));
+  });
   if (!p.datasets.length) p.datasets = base.datasets;
   if (!p.datasets.some(d => d.id === p.view.main_dataset)) p.view.main_dataset = p.datasets[0].id;
   return sanitise(p);
@@ -140,22 +227,23 @@ export function sanitise(p) {
   for (const s of arr("styles")) {
     s.colour = safeColour(s.colour, "#1F6E8C"); s.fill_colour = safeColour(s.fill_colour, null);
     s.kind = oneOf(s.kind, ["line", "bar", "block", "cut", "fill", "taper", "milestone"], "line");
-    s.dash = oneOf(s.dash, ["solid", "dash", "dot"], "solid"); s.fill_pattern = oneOf(s.fill_pattern, ["solid", "hatch", "crosshatch", "dots", "none"], "solid");
+    s.dash = oneOf(s.dash, Object.keys(DASHES), "solid"); s.fill_pattern = oneOf(s.fill_pattern, ["solid", "hatch", "crosshatch", "dots", "none"], "solid");
     s.marks = oneOf(s.marks, ["none", "tick", "arrow", "chevron", "cross", "dot", "flag"], "none");
     s.width = num(s.width, 2); s.fill_opacity = num(s.fill_opacity, 0.35); s.mark_spacing = num(s.mark_spacing, 22);
-    if (s.label) { s.label.size = num(s.label.size, 11); s.label.colour = safeColour(s.label.colour, null); }
+    if (s.label) { s.label.size = num(s.label.size, 11); s.label.colour = safeColour(s.label.colour, null); s.label.in_colour = !!s.label.in_colour; }
     if (s.footprint) for (const k of ["length_m", "lag_days", "opacity"]) s.footprint[k] = num(s.footprint[k], k === "opacity" ? 0.18 : 0);
   }
   for (const lt of arr("location_types")) { lt.id = safeId(lt.id); lt.colour = safeColour(lt.colour, "#5D6B70"); lt.row = num(lt.row, 1); }
   for (const l of arr("locations")) { l.id = safeId(l.id); l.type = safeId(l.type); l.colour = safeColour(l.colour, null); l.ch_m = num(l.ch_m, 0); l.to_m = num(l.to_m, null); l.row = num(l.row, null); l.pin_y = num(l.pin_y, null); }
   for (const s of arr("sections")) { s.id = safeId(s.id); s.from_m = num(s.from_m, 0); s.to_m = num(s.to_m, 0); }
   for (const m of arr("time_markers")) { m.id = safeId(m.id); m.colour = safeColour(m.colour, null); m.ch0_m = num(m.ch0_m, null); m.ch1_m = num(m.ch1_m, null); }
-  for (const d of arr("datasets")) d.id = safeId(d.id);
+  for (const d of arr("datasets")) { d.id = safeId(d.id); d.lock_chainage = !!d.lock_chainage; }
   p.view.main_dataset = safeId(p.view.main_dataset); p.view.compare_dataset = safeId(p.view.compare_dataset) || null;
   for (const a of arr("activities")) {
     a.id = safeId(a.id); a.dataset = safeId(a.dataset); a.col = safeId(a.col) || null;
     a.ch0_m = num(a.ch0_m, 0); a.ch1_m = num(a.ch1_m, a.ch0_m); a.fin_ch0_m = num(a.fin_ch0_m, null); a.fin_ch1_m = num(a.fin_ch1_m, null);
-    if (a.label) { if ("size" in a.label) a.label.size = num(a.label.size, null); if ("colour" in a.label) a.label.colour = safeColour(a.label.colour, null); }
+    if (a.label) { if ("size" in a.label) a.label.size = num(a.label.size, null); if ("colour" in a.label) a.label.colour = safeColour(a.label.colour, null);
+      for (const k of ["dx", "dy"]) if (k in a.label) { a.label[k] = num(a.label[k], 0); if (!a.label[k]) delete a.label[k]; } }
     if (a.links) a.links = a.links.map(l => ({ code: String(l.code ?? ""), type: oneOf(String(l.type || "FS").toUpperCase(), ["FS", "SS", "FF", "SF"], "FS"), lag_days: num(l.lag_days, 0) }));
   }
   for (const n of arr("notes")) { n.id = safeId(n.id); n.colour = safeColour(n.colour, "#18262B"); n.size = num(n.size, null); n.angle = num(n.angle, 0); n.ch_m = num(n.ch_m, 0); n.leader_ch_m = num(n.leader_ch_m, null); }
@@ -164,16 +252,144 @@ export function sanitise(p) {
   for (const b of arr("bands")) { b.id = safeId(b.id); b.height = num(b.height, null); b.cut_colour = safeColour(b.cut_colour, null); b.fill_colour = safeColour(b.fill_colour, null); b.colours = (b.colours || []).map(x => safeColour(x, "#7F7F7F")); b.types = b.types ? b.types.map(safeId) : b.types; }
   for (const s of arr("side_cols")) { s.id = safeId(s.id); s.width = num(s.width, 90); s.side = oneOf(s.side, ["left", "right"], "left"); }
   for (const tr of arr("tracks")) tr.offset_px = num(tr.offset_px, 0);
-  for (const v of arr("views")) { v.id = safeId(v.id); v.ch_from = num(v.ch_from, null); v.ch_to = num(v.ch_to, null); }
+  for (const v of arr("views")) { v.id = safeId(v.id); v.ch_from = num(v.ch_from, null); v.ch_to = num(v.ch_to, null); v.ppd = num(v.ppd, null); }
+  p.view.compare_look = oneOf(p.view.compare_look, ["dashed", "grey", "outline"], "dashed");
+  p.view.text_scale = textScale(p.view.text_scale);
+  p.view.window = cleanWindow(p.view.window); p.view.current_view = safeId(p.view.current_view) || null;
   if (p.resources) { for (const s of p.resources.series || []) { s.id = safeId(s.id); s.colour = safeColour(s.colour, "#7F7F7F"); } if (p.resources.panel) p.resources.panel.width = num(p.resources.panel.width, 150); }
   if (p.header_image) { p.header_image.data = safeImage(p.header_image.data); for (const k of ["height_px", "opacity", "nat_w", "nat_h", "ch_start_m", "ch_end_m"]) p.header_image[k] = num(p.header_image[k], k === "opacity" ? 1 : null); if (!p.header_image.data) p.header_image = null; }
   if (p.brand) { p.brand.logo = safeImage(p.brand.logo); p.brand.colour = safeColour(p.brand.colour, "#18262B"); p.brand.accent = safeColour(p.brand.accent, "#C00000"); p.brand.logo_w = num(p.brand.logo_w, 0); p.brand.logo_h = num(p.brand.logo_h, 0); }
-  for (const b of (p.page && p.page.blocks) || []) { b.id = safeId(b.id); if (b.data) b.data = safeImage(b.data); for (const k of ["x", "y", "w", "h"]) b[k] = num(b[k], 0.1); b.font_size = num(b.font_size, null); b.ch_from = num(b.ch_from, null); b.ch_to = num(b.ch_to, null); }
+  for (const pg of [p.page, ...(Array.isArray(p.layouts) ? p.layouts : [])]) { // every page layout, the one in use and the others
+    if (!pg || typeof pg !== "object") continue;
+    pg.id = safeId(pg.id); pg.name = String(pg.name ?? "").slice(0, 120); pg.order = num(pg.order, 0); pg.text_scale = textScale(pg.text_scale);
+    pg.paper = oneOf(pg.paper, Object.keys(PAPER_MM), "A3"); pg.orientation = oneOf(pg.orientation, ["landscape", "portrait"], "landscape");
+    if (pg.margins_mm && typeof pg.margins_mm === "object") for (const k of ["top", "right", "bottom", "left"]) pg.margins_mm[k] = num(pg.margins_mm[k], 10);
+    if (!Array.isArray(pg.blocks)) pg.blocks = [];
+    for (const b of pg.blocks) { b.id = safeId(b.id); if (b.data) b.data = safeImage(b.data); for (const k of ["x", "y", "w", "h"]) b[k] = num(b[k], 0.1); b.font_size = num(b.font_size, null); b.ch_from = num(b.ch_from, null); b.ch_to = num(b.ch_to, null); }
+  }
   for (const sg of (p.view.corridor && p.view.corridor.stages) || []) sg.colour = safeColour(sg.colour, null) || undefined;
   return p;
 }
+
+// ------------------------------------------------------------------ text size
+// Chart text can be scaled from 90% to 150% (Chart layout for the screen and export, Page layout for the sheet).
+// No chart text is drawn smaller than MIN_TEXT px, about 7 pt at full size.
+export const MIN_TEXT = 8.5;
+export const textScale = v => Math.min(1.5, Math.max(0.9, num(v, 1)));
+export const TEXT_SIZES = [["0.9", "90%"], ["1", "100%"], ["1.1", "110%"], ["1.25", "125%"], ["1.5", "150%"]];
+export const textPx = (size, scale = 1) => Math.max(MIN_TEXT, Math.round(size * textScale(scale) * 10) / 10);
+
+// ------------------------------------------------------------------ colour checks: contrast on white, colour-blind clashes
+const linC = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+const linRgb = hex => { const c = safeColour(hex, "#000000"); return [1, 3, 5].map(i => linC(parseInt(c.slice(i, i + 2), 16))); };
+const lumOf = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+// WCAG contrast ratio between two colours (1 to 21). Lines and labels want 3:1 or better against white paper.
+export const contrastRatio = (a, b = "#FFFFFF") => { const x = lumOf(linRgb(a)), y = lumOf(linRgb(b)); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+export const MIN_CONTRAST = 3;
+// How a colour looks to people with red-green colour blindness (Viénot, Brettel and Mollon 1999, on linear RGB)
+const CVD = { protan: [[0.11238, 0.88762, 0], [0.11238, 0.88762, 0], [0.00401, -0.00401, 1]], deutan: [[0.29275, 0.70725, 0], [0.29275, 0.70725, 0], [-0.02234, 0.02234, 1]] };
+function labOf([r, g, b]) {
+  const f = t => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const X = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047), Y = f(0.2126 * r + 0.7152 * g + 0.0722 * b), Z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+  return [116 * Y - 16, 500 * (X - Y), 200 * (Y - Z)];
+}
+// Colour difference (CIE76) as seen with normal vision, protanopia or deuteranopia. Under about 20 is hard to tell apart.
+export function colourDistance(a, b, vision = "normal") {
+  const m = CVD[vision], sim = c => (m ? m.map(r => Math.min(1, Math.max(0, r[0] * c[0] + r[1] * c[1] + r[2] * c[2]))) : c);
+  const x = labOf(sim(linRgb(a))), y = labOf(sim(linRgb(b)));
+  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+}
+const lookOf = s => {
+  const k = s.kind || "line", area = ["block", "cut", "fill", "taper"].includes(k);
+  return [area ? "area" : k === "milestone" ? "milestone" : "line", area ? s.fill_pattern || "solid" : s.dash || "solid", area ? "" : s.marks || "none", area ? 0 : Math.round(Math.log((+s.width || 3) / 3) / Math.log(1.6))].join("|");
+};
+// Pairs of styles that people with red-green colour blindness (about 1 man in 12) may not tell apart: their colours
+// look alike and they are drawn the same way (same line type, marks, width class or fill). Also flags styles whose
+// colour looks like the red of the app's own overlays.
+export function styleClashes(styles, { overlay = OVERLAY, limit = 20 } = {}) {
+  const out = [], visions = ["normal", "protan", "deutan"];
+  const worst = (a, b) => visions.map(v => [v, colourDistance(a, b, v)]).sort((x, y) => x[1] - y[1])[0];
+  for (let i = 0; i < styles.length; i++) {
+    const a = styles[i];
+    for (let j = i + 1; j < styles.length; j++) {
+      const b = styles[j]; if (lookOf(a) !== lookOf(b)) continue;
+      const [vision, d] = worst(a.colour, b.colour); if (d < limit) out.push({ a: a.code, b: b.code, vision, distance: Math.round(d) });
+    }
+    // overlays have their own shapes (a line right across, arrows), so only a near match counts
+    if (overlay) { const [vision, d] = worst(a.colour, overlay); if (d < limit * 0.6) out.push({ a: a.code, b: null, vision, distance: Math.round(d) }); }
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ the window on screen (saved views)
+// Showing a saved view crops what is on screen to its stretch and dates. The crop is kept in p.view.window; the
+// project's own chainage and dates are never changed by it, so "Whole project" always gets back to the full job.
+const DATE = /^\d{4}-\d{2}-\d{2}/;
+function cleanWindow(w) {
+  if (!w || typeof w !== "object") return null;
+  const o = { ch_from: num(w.ch_from, null), ch_to: num(w.ch_to, null), t_from: DATE.test(w.t_from || "") ? String(w.t_from).slice(0, 10) : null,
+    t_to: DATE.test(w.t_to || "") ? String(w.t_to).slice(0, 10) : null, orientation: oneOf(w.orientation, ["down", "up"], null) };
+  if (!(o.ch_from != null && o.ch_to > o.ch_from)) o.ch_from = o.ch_to = null;
+  if (!(o.t_from && o.t_to && o.t_to > o.t_from)) o.t_from = o.t_to = null;
+  return o.ch_from == null && o.t_from == null && !o.orientation ? null : o;
+}
+// The project as it is drawn on screen: the same project, with the chainage and dates of the window in use.
+export function onScreen(p) {
+  const w = p && p.view && p.view.window; if (!w) return p;
+  const c = w.ch_from != null && w.ch_to > w.ch_from ? { ...p.chainage, start_m: w.ch_from, end_m: w.ch_to } : p.chainage;
+  const t = { ...p.time };
+  if (w.t_from && w.t_to && w.t_to > w.t_from) { t.start = w.t_from; t.finish = w.t_to; }
+  if (w.orientation) t.orientation = w.orientation;
+  return { ...p, chainage: c, time: t };
+}
+// A saved view of what is on screen now. ppd is the time zoom on screen, if known.
+export function viewFromScreen(p, name, ppd = null) {
+  const s = onScreen(p);
+  return { id: newId("v_"), name, ch_from: s.chainage.start_m, ch_to: s.chainage.end_m, t_from: s.time.start, t_to: s.time.finish,
+    hidden_styles: [...(p.view.hidden_styles || [])], orientation: s.time.orientation, dataset: p.view.main_dataset, ppd: ppd || null };
+}
+// Show a saved view, or the whole project when v is null. Only display settings change, never the project's extents.
+export function showView(p, v) {
+  if (!v) { p.view.window = null; p.view.current_view = null; return p; }
+  const c = p.chainage, t = p.time;
+  const w = cleanWindow({ ch_from: v.ch_from, ch_to: v.ch_to, t_from: v.t_from, t_to: v.t_to, orientation: v.orientation !== t.orientation ? v.orientation : null });
+  // the parts of a view that match the whole project are no crop at all
+  if (w && w.ch_from === c.start_m && w.ch_to === c.end_m) w.ch_from = w.ch_to = null;
+  if (w && w.t_from === String(t.start).slice(0, 10) && w.t_to === String(t.finish).slice(0, 10)) w.t_from = w.t_to = null;
+  p.view.window = cleanWindow(w);
+  p.view.hidden_styles = [...(v.hidden_styles || [])];
+  if (v.dataset && p.datasets.some(d => d.id === v.dataset)) p.view.main_dataset = v.dataset;
+  p.view.current_view = v.id || null;
+  return p;
+}
+// True when the screen shows less than the whole project
+export const isCropped = p => !!(p && p.view && p.view.window && (p.view.window.ch_from != null || p.view.window.t_from != null));
 
 // "YYYY-MM-DDTHH:MM" helpers on UTC milliseconds (wall-clock time, no zone)
 export const parseT = s => { const [d, t = "00:00"] = String(s).trim().replace(" ", "T").split("T"); const [y, m, dd] = d.split("-").map(Number); const [hh, mm] = t.split(":").map(Number); return Date.UTC(y, m - 1, dd, hh || 0, mm || 0); };
 export const fmtT = ms => new Date(ms).toISOString().slice(0, 16);
 export const DAY = 864e5;
+
+// ------------------------------------------------------------------ editing several activities at once
+// Imported activities (P6, MS Project) keep their dates. A data set can also lock their chainage, so a stray drag
+// cannot move them.
+export const chainageLocked = (p, a) => !!(a && a.locked && (p.datasets.find(d => d.id === a.dataset) || {}).lock_chainage);
+// Change display settings on many activities: style, data set, crew, line / track, label and footprint on or off,
+// and a move along the chainage. Dates are never changed. Returns how many changed and how many were skipped.
+export function bulkEdit(p, ids, ch = {}) {
+  const set = new Set(ids), out = { changed: 0, skipped: 0 };
+  const okStyle = ch.style && p.styles.some(s => s.code === ch.style), okDs = ch.dataset && p.datasets.some(d => d.id === ch.dataset), dm = +ch.shift_m || 0;
+  for (const a of p.activities) {
+    if (!set.has(a.id)) continue;
+    if (dm && chainageLocked(p, a)) { out.skipped++; continue; }
+    if (okStyle) a.style = ch.style;
+    if (okDs) a.dataset = ch.dataset;
+    if (ch.crew != null) a.crew = String(ch.crew);
+    if (ch.track != null) a.track = String(ch.track);
+    if (ch.label_show != null) a.label = { ...(a.label || {}), show: !!ch.label_show };
+    if (ch.footprint != null) a.footprint = { ...(a.footprint || {}), enabled: !!ch.footprint };
+    if (dm) { a.ch0_m += dm; a.ch1_m += dm; if (a.fin_ch0_m != null) a.fin_ch0_m += dm; if (a.fin_ch1_m != null) a.fin_ch1_m += dm; }
+    out.changed++;
+  }
+  return out;
+}
