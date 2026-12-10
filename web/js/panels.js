@@ -3,7 +3,7 @@
 import { h, $, uid, tms, tstr, dstr, chToM, mToCh, chFmt, chName, niceDate, DAY, field, importedText } from "./util.js";
 import { modal, preload } from "./dialogs.js";
 import { BAND_KINDS, PALETTE, rowsOf, weekStart } from "./extras.js";
-import { makeActivity, makeStyle, newId, newProject, onScreen, showView, viewFromScreen, isCropped, TEXT_SIZES } from "./core/model.js";
+import { makeActivity, makeStyle, newId, newProject, onScreen, showView, viewFromScreen, isCropped, TEXT_SIZES, hasTime, timeEndMs } from "./core/model.js";
 import { api } from "./api.js";
 import * as XER from "./core/xer.js";
 import * as MSP from "./core/mspdi.js";
@@ -363,8 +363,17 @@ export function msProjectDialog(app, file = null) {
 }
 
 // ------------------------------------------------------------------ saved views
+// Views hold "YYYY-MM-DD" (whole days, the "to" day included) or "YYYY-MM-DDTHH:MM" (exact). The dialog edits them as
+// date-and-time: a whole-day "to" shows as 00:00 on the next day, and 00:00 typed in goes back to a whole day.
+function viewInput(t, isTo = false) { if (!t) return ""; if (hasTime(t)) return t.slice(0, 16); return isTo ? tstr(timeEndMs(t)) : t + "T00:00"; }
+function viewValue(val, isTo = false) {
+  if (!val) return null; const t = val.slice(0, 16);
+  if (t.endsWith("T00:00")) return isTo ? dstr(tms(t) - DAY) : t.slice(0, 10);
+  return t;
+}
 // A view is a named stretch of chainage and dates, with some styles hidden (TurboChart calls these charts).
-// Showing one crops what is on screen (p.view.window); the project's own chainage and dates stay as they are.
+// Showing one crops what is on screen (p.view.window); the project's own chainage and dates stay as they are. On screen
+// a view opens on whole days; chart blocks on a sheet that use the view keep its exact hours.
 export const currentView = (p, name, ppd = null) => viewFromScreen(p, name, ppd);
 export const applyView = (p, v) => showView(p, v);
 // Show a saved view by id, or the whole project when id is empty. One undo step.
@@ -382,7 +391,9 @@ export function viewsDialog(app) {
       const box = h("div");
       const draw = () => {
         box.innerHTML = "";
-        const views = p.views || [], whole = !isCropped(p) && !p.view.current_view;
+        const p = app.p, views = p.views || [], whole = !isCropped(p) && !p.view.current_view;
+        // a view's dates can hold hours; the one shown now is shown again so the screen follows the change
+        const setDates = (v, k, val) => { if (!val) return draw(); app.commit(`Change the dates of "${v.name}"`); v[k] = val; if (p.view.current_view === v.id) showView(p, v); app.changed(); draw(); };
         const showBtn = (on, fn) => h("button", { type: "button", class: "small" + (on ? "" : " primary"), disabled: on, onclick: () => { fn(); draw(); } }, on ? "Showing" : "Show");
         box.append(h("table", { class: "grid-tbl" }, h("thead", {}, h("tr", {}, ...["Name", chName(p), "Dates", "Hidden styles", ""].map(x => h("th", {}, x)))),
           h("tbody", {},
@@ -391,7 +402,9 @@ export function viewsDialog(app) {
             ...views.map((v, i) => h("tr", {},
             h("td", {}, h("input", { value: v.name, "aria-label": "View name", onchange: e => { app.commit("Rename view"); v.name = e.target.value; app.changed(); } })),
             h("td", {}, `${chFmt(p, v.ch_from)} – ${chFmt(p, v.ch_to)}`),
-            h("td", {}, `${niceDate(tms(v.t_from))} – ${niceDate(tms(v.t_to))}`),
+            h("td", {}, h("div", { class: "row2" },
+              h("input", { type: "datetime-local", title: "From (date, or date and time to frame a sheet to the hour)", value: viewInput(v.t_from), onchange: e => setDates(v, "t_from", viewValue(e.target.value)) }),
+              h("input", { type: "datetime-local", title: "To (a time of 00:00 means the start of that day)", value: viewInput(v.t_to, true), onchange: e => setDates(v, "t_to", viewValue(e.target.value, true)) }))),
             h("td", {}, String((v.hidden_styles || []).length)),
             h("td", {}, h("div", { class: "btns" },
               showBtn(p.view.current_view === v.id, () => pickView(app, v.id)),
@@ -399,7 +412,7 @@ export function viewsDialog(app) {
               h("button", { type: "button", class: "danger small", onclick: () => { app.commit(`Delete view "${v.name}"`); views.splice(i, 1); if (p.view.current_view === v.id) p.view.current_view = null; app.changed(); draw(); app.toast(`View "${v.name}" deleted.`, { undo: true, after: draw }); } }, "Delete"))))))));
         if (!views.length) box.append(h("p", { class: "hint" }, "No saved views yet."));
       };
-      el.append(h("p", { class: "hint" }, "A view keeps a stretch of chainage, a date range and which styles are hidden, so you can switch between the whole job and close-ups. Showing a view only changes what is on screen: the project's own chainage and dates stay the same. Page layout chart blocks can each show a saved view. TurboChart charts come in as views."), box,
+      el.append(h("p", { class: "hint" }, "A view keeps a stretch of chainage, a date range and which styles are hidden, so you can switch between the whole job and close-ups. Showing a view only changes what is on screen: the project's own chainage and dates stay the same. Page layout chart blocks can each show a saved view, so each sheet can have its own timescale. Set a time on From / To to frame a sheet to the hour (a possession, say); on screen the view opens on whole days. TurboChart charts come in as views."), box,
         h("div", { class: "row2" }, field("Name for the view on screen", h("input", { id: "sv-name", value: "View " + ((app.p.views || []).length + 1) })),
           h("div", { class: "btns", style: "align-self:end" }, h("button", { type: "button", onclick: () => { const p = app.p; app.commit("Save view"); const v = viewFromScreen(p, $("#sv-name", el).value || "View", app.ppd); (p.views ||= []).push(v); if (isCropped(p)) p.view.current_view = v.id; app.changed(); draw(); } }, "Save the current view"))));
       draw();

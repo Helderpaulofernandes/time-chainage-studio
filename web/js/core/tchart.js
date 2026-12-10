@@ -1,5 +1,5 @@
 // TurboChart .tchart import and export in the browser (field layout taken from TurboChart 2.4 files).
-import { makeActivity, makeStyle, newId, newProject, parseT, fmtT, DAY, unitFactor, onScreen, showView } from "./model.js";
+import { makeActivity, makeStyle, newId, newProject, parseT, fmtT, DAY, unitFactor, onScreen, showView, timeEndMs, hasTime } from "./model.js";
 
 const ZERO = "00000000-0000-0000-0000-000000000000";
 const gid = () => (crypto.randomUUID ? crypto.randomUUID() : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
@@ -84,7 +84,8 @@ export function exportTchart(p) {
     : { FitTopImage: false, ImageBase64: null, ShowTopImage: false, TopImageStartPosition: 0, TopImageEndPosition: 0, MaxImagePercentage: 20 };
   const ax = p.chainage.axis || "both", ms = p.time.month_side || "left";
   const chart = (name, ds1, ds2, v = null) => {
-    const t0 = (v?.t_from || p.time.start).slice(0, 10) + "T00:00", t1 = fmtT(parseT((v?.t_to || p.time.finish).slice(0, 10)) + DAY);
+    // a view framed to the hour keeps its hours; a date-only "to" covers that whole day
+    const t0 = fmtT(parseT(v?.t_from || p.time.start)), t1 = fmtT(timeEndMs(v?.t_to || p.time.finish));
     const cLo = pos(v?.ch_from ?? p.chainage.start_m), cHi = pos(v?.ch_to ?? p.chainage.end_m), hide = new Set(v ? v.hidden_styles || [] : p.view.hidden_styles || []);
     const sv = p.styles.map(s => ({ Key: s._tcid, Value: { ...vals.find(x => x.Key === s._tcid).Value, Visible: !hide.has(s.code) } }));
     return { AllowDragging: false, AllowTaskCreation: false, Annotations: [], ChartName: name, ChartSpecificShapeValues: sv, CriticalityColour: col("#FF0000"),
@@ -102,13 +103,15 @@ export function exportTchart(p) {
   };
   // the view on screen first (it becomes the active chart), then each saved view, then one chart per data set
   const scr = onScreen(p), win = p.view.window ? { ch_from: scr.chainage.start_m, ch_to: scr.chainage.end_m, t_from: scr.time.start, t_to: scr.time.finish, orientation: scr.time.orientation, hidden_styles: p.view.hidden_styles } : null;
-  const charts = [chart(p.views?.find(v => v.id === p.view.current_view)?.name || "Current view", dsIds[p.view.main_dataset], null, win)];
+  // a saved view on screen goes out with its own times (the screen shows it on whole days, the view may keep hours)
+  const cur = p.views?.find(v => v.id === p.view.current_view);
+  const charts = [cur ? chart(cur.name, dsIds[p.view.main_dataset], null, { ...cur, hidden_styles: p.view.hidden_styles }) : chart("Current view", dsIds[p.view.main_dataset], null, win)];
   // when the screen is cropped to a view, the whole project goes along as a chart too, so nothing is lost
   if (win) charts.push(chart("Whole project", dsIds[p.view.main_dataset]));
   for (const v of p.views || []) if (v.id !== p.view.current_view) charts.push(chart(v.name, dsIds[v.dataset] || dsIds[p.view.main_dataset], null, v));
   p.datasets.forEach(d => { if (d.id !== p.view.main_dataset) charts.push(chart(d.name, dsIds[d.id])); });
   p.styles.forEach(s => delete s._tcid);
-  const t0 = p.time.start + "T00:00", t1 = fmtT(parseT(p.time.finish) + DAY), cLo = pos(p.chainage.start_m), cHi = pos(p.chainage.end_m);
+  const t0 = fmtT(parseT(p.time.start)), t1 = fmtT(timeEndMs(p.time.finish)), cLo = pos(p.chainage.start_m), cHi = pos(p.chainage.end_m);
   const cmp = p.view.compare_dataset;
   if (cmp && dsIds[cmp]) {
     const nm = id => (p.datasets.find(d => d.id === id) || {}).name || "";
@@ -186,10 +189,13 @@ export function importTchart(text, unitHint = "auto", tz = "Australia/Melbourne"
   }
   if (times.length) { times.sort(); p.time.start = times[0].slice(0, 10); p.time.finish = times.at(-1).slice(0, 10); }
   // every TurboChart chart becomes a saved view; the active one sets what is on screen
+  // EndFilter is exclusive: midnight comes back as the whole day before it (the inverse of timeEndMs); other times keep their hours
+  const tFrom = a => (a.endsWith("T00:00") ? a.slice(0, 10) : a.slice(0, 16)), tTo = b => (b.endsWith("T00:00") ? fmtT(parseT(b) - DAY).slice(0, 10) : b.slice(0, 16));
+  const dayTo = t => (hasTime(t) ? fmtT(timeEndMs(t) - 60000).slice(0, 10) : t); // the last day a finish touches
   const viewOf = c => {
-    const a = fromTc(c.StartFilter, tz), b = fromTc(c.EndFilter, tz);
+    const a = fromTc(c.StartFilter, tz), b = fromTc(c.EndFilter, tz), ok = a && b && b > a;
     return { id: newId("v_"), name: c.ChartName || "Chart", ch_from: (c.StartPosition || 0) * k, ch_to: (c.EndPosition || 0) * k,
-      t_from: a && b && b > a ? a.slice(0, 10) : p.time.start, t_to: a && b && b > a ? b.slice(0, 10) : p.time.finish, orientation: c.ReverseDates ? "up" : "down",
+      t_from: ok ? tFrom(a) : p.time.start, t_to: ok ? tTo(b) : p.time.finish, orientation: c.ReverseDates ? "up" : "down",
       hidden_styles: (c.ChartSpecificShapeValues || []).filter(x => x.Value && x.Value.Visible === false).map(x => libCode[x.Key]).filter(Boolean),
       dataset: byTc[c.DataSet1Id] || null, tc_id: c.Id };
   };
@@ -197,8 +203,9 @@ export function importTchart(text, unitHint = "auto", tz = "Australia/Melbourne"
   // the project covers every chart; the active chart only crops what is on screen (a saved view, not the project's extents)
   const spans = p.views.filter(v => v.ch_to > v.ch_from);
   if (spans.length) { p.chainage.start_m = Math.min(...spans.map(v => v.ch_from)); p.chainage.end_m = Math.max(...spans.map(v => v.ch_to)); }
-  const vt = p.views.filter(v => v.t_to > v.t_from);
-  if (vt.length) { const own = times.length; p.time.start = [...(own ? [p.time.start] : []), ...vt.map(v => v.t_from)].sort()[0]; p.time.finish = [...(own ? [p.time.finish] : []), ...vt.map(v => v.t_to)].sort().at(-1); }
+  // (the project's own dates stay whole days, covering every chart's hours)
+  const vt = p.views.filter(v => timeEndMs(v.t_to) > parseT(v.t_from));
+  if (vt.length) { const own = times.length; p.time.start = [...(own ? [p.time.start] : []), ...vt.map(v => v.t_from.slice(0, 10))].sort()[0]; p.time.finish = [...(own ? [p.time.finish] : []), ...vt.map(v => dayTo(v.t_to))].sort().at(-1); }
   const av = p.views.find(v => v.tc_id === c0.Id);
   if (av) { p.time.orientation = av.orientation; showView(p, av); }
   p.chainage.reverse = !!c0.ReversePosition;

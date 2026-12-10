@@ -448,34 +448,38 @@ test("text width falls back to an estimate when there is no browser", () => {
   assert.equal(U.textWidth("", 10), 0);
 });
 
-test("page layouts: older files get one named layout; templates, switching and removing", () => {
-  const old = project(1); delete old.layouts; delete old.page.id; delete old.page.name; delete old.page.order;
-  M.normalise(old);
-  assert.ok(old.page.id); assert.equal(old.page.name, "Main sheet"); assert.deepEqual(old.layouts, []);
-  assert.equal(M.layoutList(old).length, 1);
-  const first = old.page.id, a1 = M.addLayout(old, { template: "a1" });
-  assert.equal(old.page, a1, "the new layout is the one in use"); assert.equal(a1.paper, "A1"); assert.equal(a1.name, "A1 client issue");
+test("sheets from starter templates: A1 client issue and A3 weekly, named apart, in the project's paper sizes", () => {
+  const p = project(1);
+  assert.ok(!("layouts" in p), "no separate layout list: sheets are p.page and p.sheets");
+  M.addSheet(p, null, "a1");
+  const a1 = p.page;
+  assert.equal(a1.paper, "A1"); assert.equal(M.sheetList(p).find(s => s.active).name, "A1 client issue");
   assert.ok(a1.blocks.some(b => b.kind === "titleblock") && a1.blocks.some(b => b.kind === "legend") && a1.blocks.some(b => b.kind === "chart"));
-  const wk = M.addLayout(old, { template: "weekly", name: "A1 client issue" });
-  assert.equal(wk.name, "A1 client issue (2)", "names are kept apart");
-  assert.deepEqual(M.layoutList(old).map(l => l.id), [first, a1.id, wk.id], "the list keeps its order");
-  assert.ok(M.switchLayout(old, first)); assert.equal(old.page.id, first); assert.equal(old.layouts.length, 2);
-  assert.equal(M.switchLayout(old, "nope"), false);
-  const cp = M.addLayout(old, { copy: true }); assert.equal(cp.name, "Main sheet copy"); assert.equal(cp.blocks.length, old.layouts.find(l => l.id === first).blocks.length);
-  assert.ok(M.removeLayout(old, cp.id)); assert.ok([a1.id, wk.id, first].includes(old.page.id), "another layout is put in use");
-  M.removeLayout(old, a1.id); M.removeLayout(old, wk.id);
-  assert.equal(M.layoutList(old).length, 1); assert.equal(M.removeLayout(old, old.page.id), false, "the last layout stays");
+  assert.equal(a1.text_scale, 1); assert.ok(a1.margins_mm);
+  M.addSheet(p, null, "a1");
+  assert.equal(M.sheetList(p).find(s => s.active).name, "A1 client issue (2)", "names are kept apart");
+  M.addSheet(p, null, "weekly");
+  assert.ok(p.page.blocks.some(b => b.kind === "calendar"));
+  assert.deepEqual(M.sheetList(p).map(s => s.name), ["Sheet 1", "A1 client issue", "A1 client issue (2)", "A3 weekly"], "each new sheet goes after the one edited");
+  // the default "+" is still a copy of the sheet being edited
+  M.addSheet(p); assert.deepEqual(p.page.blocks.map(b => b.id), M.sheetList(p)[3].page.blocks.map(b => b.id));
+  assert.notEqual(p.page.blocks, M.sheetList(p)[3].page.blocks, "a copy, not the same blocks");
+  const back = M.normalise(JSON.parse(JSON.stringify(p)));
+  assert.equal(M.sheetList(back).length, 5); assert.equal(M.sheetList(back)[1].page.paper, "A1");
   const ft = M.newProject("US", "road", 0, 5000, null, null, "ft");
-  assert.equal(M.addLayout(ft, { template: "a1" }).paper, "ANSI D");
+  M.addSheet(ft, null, "a1"); assert.equal(ft.page.paper, "ANSI D");
+  assert.equal(M.templateName("weekly", ft), "Ledger weekly");
 });
 
-test("page layouts are checked when a file is opened", () => {
-  const p = project(1);
-  p.layouts = [{ id: "x<y", name: 5, paper: "B9", orientation: "sideways", text_scale: "big", margins_mm: { top: "a" }, blocks: [{ id: "b\"1", kind: "chart", x: "oops", y: 0, w: 1, h: 1 }] }, null];
+test("every sheet's page settings are checked when a file is opened", () => {
+  const p = project(1); M.addSheet(p, "Other"); M.switchSheet(p, "sh1");
+  Object.assign(p.sheets[1].page, { paper: "B9", orientation: "sideways", text_scale: "big", margins_mm: { top: "a" }, blocks: [{ id: "b\"1", kind: "chart", x: "oops", y: 0, w: 1, h: 1 }] });
+  delete p.page.text_scale;
   M.normalise(p);
-  const l = p.layouts[0];
-  assert.equal(p.layouts.length, 1); assert.equal(l.id, "x_y"); assert.equal(l.name, "5"); assert.equal(l.paper, "A3"); assert.equal(l.orientation, "landscape");
+  const l = p.sheets[1].page;
+  assert.equal(l.paper, "A3"); assert.equal(l.orientation, "landscape");
   assert.equal(l.text_scale, 1); assert.equal(l.margins_mm.top, 10); assert.equal(l.blocks[0].id, "b_1"); assert.equal(l.blocks[0].x, 0.1);
+  assert.equal(p.page.text_scale, 1, "older sheets get the chart text size");
 });
 
 test("new page blocks go in the next free space; blocks move with the keys", () => {
@@ -503,4 +507,140 @@ test("page text fills every field, and a chart block's saved view sets its stret
   assert.deepEqual([q.chainage.start_m, q.chainage.end_m], [1000, 2000], "the saved view wins over From and To");
   const r = P.chartProject(p, { ...b, view_id: null });
   assert.deepEqual([r.chainage.start_m, r.chainage.end_m], [5000, 9000]);
+});
+
+test("saved views and sheets can frame a chart to the hour; a date-only finish still includes the whole day", async () => {
+  const PG = await import("../web/js/page.js");
+  const p = project(10);
+  const day = R.geometry(p, { width: 1200 });
+  assert.equal(day.t1 - day.t0, M.parseT("2028-06-30") + 864e5 - M.parseT("2027-01-01"), "date-only finish draws that whole day");
+  p.views = [{ id: "v1", name: "P2", t_from: "2027-03-02T04:30", t_to: "2027-03-05T08:30", hidden_styles: [] }];
+  M.normalise(p);
+  const q = PG.chartProject(p, { kind: "chart", view_id: "v1" });
+  assert.equal(q.time.start, "2027-03-02T04:30");
+  const g = R.geometry(q, { width: 1200, height: 900 });
+  assert.equal(g.t0, M.parseT("2027-03-02T04:30"));
+  assert.equal(g.t1, M.parseT("2027-03-05T08:30"), "an exact finish is not stretched by a day");
+  const svg = R.renderChart(q, { width: 1200, height: 900 }).svg;
+  assert.ok(!/NaN|undefined|Infinity/.test(svg));
+  // a crafted time in a view file is dropped, not drawn
+  p.views.push({ id: "v2", name: "bad", t_from: "<script>", t_to: "2027-01-01" }); M.normalise(p);
+  assert.equal(p.views[1].t_from, null);
+});
+
+test("a view framed to the hour opens on whole days on screen, and keeps its hours in a sheet's chart block", async () => {
+  const PG = await import("../web/js/page.js"), p = project(10), t0 = { ...p.time };
+  const v = { id: "vp", name: "Possession", ch_from: 2000, ch_to: 6000, t_from: "2027-03-02T22:00", t_to: "2027-03-05T06:00", hidden_styles: [] };
+  p.views = [v]; M.normalise(p);
+  M.showView(p, v);
+  assert.deepEqual([p.time.start, p.time.finish], [t0.start, t0.finish], "the project's dates are not changed");
+  const s = M.onScreen(p);
+  assert.deepEqual([s.time.start, s.time.finish], ["2027-03-02", "2027-03-05"], "on screen: the whole days that hold the view");
+  const G = R.geometry(s, { width: 1200 });
+  assert.equal(G.t1, M.parseT("2027-03-06"), "the last day is drawn in full");
+  // a "to" of midnight ends the day before; a one-day window is kept
+  M.showView(p, { ...v, t_from: "2027-03-02T06:00", t_to: "2027-03-03T00:00" });
+  assert.deepEqual([M.onScreen(p).time.start, M.onScreen(p).time.finish], ["2027-03-02", "2027-03-02"]);
+  M.showView(p, null);
+  // the same view on a chart block of another sheet keeps the exact hours
+  M.addSheet(p, "Possession sheet", "a3");
+  const cb = p.page.blocks.find(b => b.kind === "chart"); cb.view_id = "vp";
+  M.switchSheet(p, "sh1");
+  const sheet = M.sheetList(p).find(x => x.name === "Possession sheet"), q = M.withSheet(p, sheet);
+  assert.notEqual(q.page, p.page);
+  const c = PG.chartProject(q, q.page.blocks.find(b => b.kind === "chart")), g = R.geometry(c, { width: 1200, height: 800 });
+  assert.deepEqual([g.t0, g.t1], [M.parseT("2027-03-02T22:00"), M.parseT("2027-03-05T06:00")]);
+  assert.deepEqual([c.chainage.start_m, c.chainage.end_m], [2000, 6000]);
+});
+
+test("new blocks and the arrow keys work on the sheet being edited", () => {
+  const p = project(1);
+  M.addSheet(p, null, "weekly");
+  const spot = M.freeSpot(p.page.blocks, 0.2, 0.12);
+  assert.ok(spot.overlap, "the weekly sheet is full, so a new block is set where it can be seen");
+  M.addSheet(p, "Blank", false); p.page.blocks = p.page.blocks.filter(b => b.kind === "chart");
+  const s2 = M.freeSpot(p.page.blocks, 0.2, 0.12);
+  assert.ok(!s2.overlap && !p.page.blocks.some(b => s2.x < b.x + b.w && b.x < s2.x + s2.w && s2.y < b.y + b.h && b.y < s2.y + s2.h));
+  const b = p.page.blocks[0], x0 = b.x;
+  M.nudgeBlock(b, 0.05, 0);
+  assert.ok(b.x > x0 || b.x === 1 - b.w); assert.equal(M.sheetList(p).find(s => s.name === "Blank").page.blocks[0], b, "the edited sheet's block moved");
+});
+
+test("sheets: several page layouts in one project survive saving, undo snapshots and sanitising", () => {
+  const p = project(5);
+  assert.equal(M.sheetList(p).length, 1, "old projects are one sheet");
+  assert.ok(!("sheets" in p));
+  const first = p.page;
+  M.addSheet(p, "Possession 1"); p.page.blocks[0].text = "P1 title";
+  M.addSheet(p, "Possession 2", false);
+  assert.deepEqual(M.sheetList(p).map(s => s.name + (s.active ? "*" : "")), ["Sheet 1", "Possession 1", "Possession 2*"]);
+  M.switchSheet(p, "sh1");
+  assert.equal(p.page, first, "the active sheet's layout is always p.page");
+  // a saved file (or an undo snapshot) holds one copy of each layout and comes back the same
+  const back = M.normalise(JSON.parse(JSON.stringify(p)));
+  assert.deepEqual(M.sheetList(back).map(s => s.name + (s.active ? "*" : "")), ["Sheet 1*", "Possession 1", "Possession 2"]);
+  assert.equal(M.sheetList(back)[1].page.blocks[0].text, "P1 title");
+  M.moveSheet(back, "sh3", -1);
+  assert.deepEqual(M.sheetList(back).map(s => s.name), ["Sheet 1", "Possession 2", "Possession 1"]);
+  M.removeSheet(back, "sh1");
+  assert.equal(M.sheetList(back).filter(s => s.active).length, 1, "deleting the sheet shown makes another one active");
+  M.removeSheet(back, M.sheetList(back)[0].id);
+  assert.ok(!("sheets" in back), "down to one sheet: back to the plain single-page form");
+  // block ids on every sheet are sanitised, not just the one shown
+  const bad = project(3); M.addSheet(bad, "x"); M.switchSheet(bad, "sh1");
+  bad.sheets[1].page.blocks[0].id = '"><script>alert(1)</script>';
+  M.normalise(bad);
+  assert.ok(!/[<>"]/.test(bad.sheets[1].page.blocks[0].id));
+  // a file with two entries both marked active gets one active sheet and a copy for the other
+  const two = project(3); M.addSheet(two, "y"); two.sheets.forEach(s => (s.page = null)); M.normalise(two);
+  assert.equal(two.sheets.filter(s => !s.page).length, 1);
+});
+
+test("sheets keep their names: deleting down to one sheet, and new sheets after a delete", () => {
+  const p = project(3);
+  M.addSheet(p, null, "a1");
+  assert.deepEqual(M.sheetList(p).map(s => s.name + (s.active ? "*" : "")), ["Sheet 1", "A1 client issue*"]);
+  M.removeSheet(p, "sh1");
+  assert.deepEqual(M.sheetList(p).map(s => s.name + (s.active ? "*" : "")), ["A1 client issue*"], "the last sheet keeps its name");
+  const back = M.normalise(JSON.parse(JSON.stringify(p)));
+  assert.equal(M.sheetList(back)[0].name, "A1 client issue", "and after saving");
+  M.addSheet(back);
+  assert.deepEqual(M.sheetList(back).map(s => s.name), ["A1 client issue", "Sheet 2"]);
+  assert.ok(!("name" in back.page) && !("name" in back.sheets[0].page), "with several sheets the names are in p.sheets only");
+  // default names do not repeat after a delete
+  const q = project(3); M.addSheet(q); M.addSheet(q); M.removeSheet(q, "sh1"); M.addSheet(q);
+  const names = M.sheetList(q).map(s => s.name);
+  assert.equal(new Set(names).size, names.length, names.join(", "));
+});
+
+test("projects saved with the older page layout list (p.layouts) open with every layout as a sheet", () => {
+  const p = project(3);
+  Object.assign(p.page, { id: "pg_1", name: "Main sheet", order: 0 });
+  p.layouts = [{ ...JSON.parse(JSON.stringify(p.page)), id: "pg_3", name: "Weekly", order: 2 },
+    { ...JSON.parse(JSON.stringify(p.page)), id: "pg_2", name: "A1 client issue", order: 1, blocks: [{ id: "img", kind: "image", data: "javascript:alert(1)", x: 0, y: 0, w: 1, h: 1 }] }];
+  M.normalise(p);
+  assert.ok(!("layouts" in p));
+  assert.deepEqual(M.sheetList(p).map(s => s.name + (s.active ? "*" : "")), ["Main sheet*", "A1 client issue", "Weekly"]);
+  assert.equal(M.sheetList(p)[1].page.blocks[0].data, null, "the old layouts are sanitised");
+  assert.ok(!("id" in p.page) && !("order" in p.page));
+  // a single named layout keeps its name when a sheet is added
+  const one = project(3); Object.assign(one.page, { id: "pg_1", name: "Main sheet", order: 0 }); one.layouts = [];
+  M.normalise(one); M.addSheet(one);
+  assert.deepEqual(M.sheetList(one).map(s => s.name), ["Main sheet", "Sheet 2"]);
+});
+
+test("TurboChart: a view framed to the hour keeps its hours on export (shown or not) and on re-import", () => {
+  const p = project(10);
+  const night = { id: "v_n", name: "Night", ch_from: 2000, ch_to: 6000, t_from: "2027-03-05T22:00", t_to: "2027-03-06T06:00", hidden_styles: [], orientation: "down" };
+  const days = { id: "v_d", name: "Days", ch_from: 2000, ch_to: 6000, t_from: "2027-03-01", t_to: "2027-03-10", hidden_styles: [], orientation: "down" };
+  p.views = [night, days]; M.normalise(p);
+  const span = txt => { const c = JSON.parse(txt.replace(/\bNaN\b/g, "null")).Charts.find(x => x.ChartName === "Night"); const ms = s => +/\((-?\d+)/.exec(s)[1]; return ms(c.EndFilter) - ms(c.StartFilter); };
+  assert.equal(span(T.exportTchart(p)), 8 * 3600e3);
+  M.showView(p, p.views[0]);
+  assert.equal(span(T.exportTchart(p)), 8 * 3600e3, "the view on screen goes out with its own hours too");
+  const q = M.normalise(T.importTchart(T.exportTchart(p)));
+  const n = q.views.find(v => v.name === "Night"), d = q.views.find(v => v.name === "Days");
+  assert.deepEqual([n.t_from, n.t_to], ["2027-03-05T22:00", "2027-03-06T06:00"]);
+  assert.deepEqual([d.t_from, d.t_to], ["2027-03-01", "2027-03-10"], "a date-only view comes back on the same days");
+  assert.ok(!M.hasTime(q.time.start) && !M.hasTime(q.time.finish), "the project's dates stay whole days");
 });

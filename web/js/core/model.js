@@ -55,7 +55,7 @@ function niceStep(span) {
 }
 
 export function defaultPage() {
-  return { id: newId("pg_"), name: "Main sheet", order: 0, paper: "A3", orientation: "landscape", margins_mm: { top: 10, right: 10, bottom: 10, left: 10 }, text_scale: 1,
+  return { paper: "A3", orientation: "landscape", margins_mm: { top: 10, right: 10, bottom: 10, left: 10 }, text_scale: 1,
     blocks: [
       { id: "title", kind: "title", x: 0, y: 0, w: 0.72, h: 0.07, text: "{title}", font_size: 22, bold: true, border: false },
       { id: "titleblock", kind: "titleblock", x: 0.72, y: 0, w: 0.28, h: 0.07, border: true },
@@ -64,9 +64,8 @@ export function defaultPage() {
       { id: "notes", kind: "text", title: "Notes", show_title: true, shrink: true, x: 0.83, y: 0.69, w: 0.17, h: 0.31, text: "", font_size: 9, border: true }] };
 }
 
-// ------------------------------------------------------------------ page layouts
-// A project can hold several named page layouts (sheets). p.page is the one in use, so print, export and older code
-// keep working; p.layouts keeps the others. Each layout has an id, a name and an order (its place in the list).
+// ------------------------------------------------------------------ sheet templates
+// Starting layouts offered when a sheet is added (the sheets themselves are further down: p.page and p.sheets).
 const IMPERIAL_PAPER = { A3: "Ledger", A1: "ANSI D" };
 const blk = (id, kind, x, y, w, hh, extra = {}) => ({ id, kind, x, y, w, h: hh, border: true, ...extra });
 export const PAGE_TEMPLATES = {
@@ -86,38 +85,10 @@ export const PAGE_TEMPLATES = {
 // Paper for a template, in the project's units (Ledger and ANSI D for feet and miles)
 const tplPaper = (t, p) => (p && ["ft", "mi"].includes(p.chainage?.unit) ? IMPERIAL_PAPER[t.paper] || t.paper : t.paper);
 export const templateName = (key, p) => { const t = PAGE_TEMPLATES[key] || PAGE_TEMPLATES.a3; return `${tplPaper(t, p)} ${t.name}`; };
-// Every layout, in list order (the one in use is among them)
-export const layoutList = p => [p.page, ...(p.layouts || [])].filter(Boolean).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-// A name not used by another layout: "A3 weekly", "A3 weekly (2)"…
-export function uniqueLayoutName(p, base, except = null) {
-  const used = new Set(layoutList(p).filter(l => l.id !== except).map(l => String(l.name || "").toLowerCase())); base = String(base || "Sheet").trim() || "Sheet";
-  let n = base, i = 2; while (used.has(n.toLowerCase())) n = `${base} (${i++})`;
-  return n;
-}
-// Put the layout with this id in use. The one in use before goes back into p.layouts.
-export function switchLayout(p, id) {
-  if (!p.page || p.page.id === id) return !!p.page;
-  const i = (p.layouts || []).findIndex(l => l.id === id); if (i < 0) return false;
-  const next = p.layouts.splice(i, 1)[0]; p.layouts.push(p.page); p.page = next;
-  return true;
-}
-// A new layout from a template (a3, a1, weekly) or a copy of the one in use; it becomes the one in use.
-export function addLayout(p, { template = "a3", copy = false, name = "" } = {}) {
-  p.layouts ||= [];
-  const order = Math.max(...layoutList(p).map(l => l.order ?? 0)) + 1;
-  let pg;
-  if (copy) pg = { ...JSON.parse(JSON.stringify(p.page)), id: newId("pg_"), order };
-  else { const t = PAGE_TEMPLATES[template] || PAGE_TEMPLATES.a3; pg = { ...defaultPage(), id: newId("pg_"), order, paper: tplPaper(t, p), blocks: t.blocks() }; }
-  pg.name = uniqueLayoutName(p, name || (copy ? `${p.page.name} copy` : templateName(template, p)));
-  p.layouts.push(pg); switchLayout(p, pg.id);
-  return pg;
-}
-// Remove a layout; the last one cannot go. If it was in use, the next one in the list is put in use.
-export function removeLayout(p, id) {
-  const all = layoutList(p); if (all.length < 2 || !all.some(l => l.id === id)) return false;
-  if (p.page.id === id) { const i = all.findIndex(l => l.id === id); switchLayout(p, (all[i + 1] || all[i - 1]).id); }
-  p.layouts = p.layouts.filter(l => l.id !== id);
-  return true;
+// A fresh page layout from a template (a3, a1, weekly)
+export function templatePage(key, p) {
+  const t = PAGE_TEMPLATES[key] || PAGE_TEMPLATES.a3;
+  return { ...defaultPage(), paper: tplPaper(t, p), blocks: t.blocks() };
 }
 // Where a new block of w × h (fractions of the printable area) fits without covering another block: the first free
 // place, scanning left to right and top to bottom. If none is free, a smaller size is tried, then it is set just
@@ -156,7 +127,7 @@ export function newProject(name = "Untitled", discipline = "rail", chStart = 0, 
     datasets: [{ id: ds, name: "Main", source: "manual" }],
     view: { main_dataset: ds, compare_dataset: null, compare_look: "dashed", text_scale: 1, label_declutter: true, window: null, current_view: null, show_footprints: true, show_labels: true, show_time_markers: true, show_location_grid: true,
       pause_on_shutdowns: false, corridor: corridorDefaults(), video: videoDefaults() },
-    sections: [], locations: [], time_markers: [], activities: [], productivities: [], page: { ...defaultPage(), paper: unit === "ft" || unit === "mi" ? "Ledger" : "A3" }, layouts: [], p6: null, header_image: null, brand: null,
+    sections: [], locations: [], time_markers: [], activities: [], productivities: [], page: { ...defaultPage(), paper: unit === "ft" || unit === "mi" ? "Ledger" : "A3" }, p6: null, header_image: null, brand: null,
   };
 }
 
@@ -194,18 +165,107 @@ export function normalise(p) {
     for (const [kk, vv] of Object.entries(ref)) if (!(kk in s)) s[kk] = vv;
     for (const sub of ["label", "footprint"]) for (const [kk, vv] of Object.entries(ref[sub])) if (!(kk in s[sub])) s[sub][kk] = vv;
   });
-  // page layouts: older files have one sheet with no id or name
-  if (!p.page || typeof p.page !== "object") p.page = base.page;
-  p.layouts = (Array.isArray(p.layouts) ? p.layouts : []).filter(l => l && typeof l === "object");
-  const dp = defaultPage();
-  [p.page, ...p.layouts].forEach((l, i) => {
-    for (const [kk, vv] of Object.entries(dp)) if (!(kk in l) || (kk === "id" && !l.id))
-      l[kk] = kk === "id" ? newId("pg_") : kk === "order" ? i : kk === "name" ? (i ? `Sheet ${i + 1}` : "Main sheet") : JSON.parse(JSON.stringify(vv));
-  });
+  if (!p.page || typeof p.page !== "object" || !Array.isArray(p.page.blocks)) p.page = base.page;
   if (!p.datasets.length) p.datasets = base.datasets;
   if (!p.datasets.some(d => d.id === p.view.main_dataset)) p.view.main_dataset = p.datasets[0].id;
+  normaliseSheets(p);
+  // every sheet gets the page settings that older files lack (text size, margins)
+  const dp = defaultPage();
+  for (const pg of [p.page, ...(p.sheets || []).map(s => s.page)]) if (pg) for (const [kk, vv] of Object.entries(dp)) if (!(kk in pg)) pg[kk] = JSON.parse(JSON.stringify(vv));
   return sanitise(p);
 }
+
+// ------------------------------------------------------------------ sheets
+// A project can hold several page layouts ("sheets"), printed in order. The sheet being edited always lives in
+// p.page, so everything that reads p.page keeps working; p.sheets lists every sheet in order, and the entry for the
+// active sheet has page: null (its layout is p.page). Projects without p.sheets have one sheet, p.page.
+// This keeps one copy of each layout in the file and in undo snapshots (no shared objects to fall apart on restore).
+export function normaliseSheets(p) {
+  // files saved by an earlier build kept the other layouts in p.layouts (each page with an id, a name and an order):
+  // they become sheets, in their order, with the layout that was in use as the active one
+  if ("layouts" in p) {
+    const old = [p.page, ...(Array.isArray(p.layouts) ? p.layouts : [])].filter(l => l && typeof l === "object" && Array.isArray(l.blocks));
+    if (old.length > 1 && !(Array.isArray(p.sheets) && p.sheets.length)) {
+      const ord = old.map((l, i) => [l, i]).sort((a, b) => num(a[0].order, 0) - num(b[0].order, 0) || a[1] - b[1]).map(x => x[0]);
+      p.sheets = ord.map((l, i) => ({ id: safeId(l.id) || "sh" + (i + 1), name: String(l.name || `Sheet ${i + 1}`), page: l === p.page ? null : l }));
+      p.sheet_active = (p.sheets.find(s => !s.page) || p.sheets[0]).id;
+      for (const l of old) delete l.name;
+    }
+    for (const l of old) { delete l.id; delete l.order; }
+    delete p.layouts;
+  }
+  if (!Array.isArray(p.sheets) || !p.sheets.length) { delete p.sheets; delete p.sheet_active; return p; }
+  const seen = new Set();
+  p.sheets = p.sheets.filter(s => s && typeof s === "object").map((s, i) => {
+    let id = safeId(s.id) || "sh" + (i + 1); while (seen.has(id)) id += "_"; seen.add(id);
+    return { id, name: String(s.name || `Sheet ${i + 1}`), page: s.page && typeof s.page === "object" && Array.isArray(s.page.blocks) ? s.page : null };
+  });
+  if (!p.sheets.length) { delete p.sheets; delete p.sheet_active; return p; }
+  let act = p.sheets.find(s => s.id === p.sheet_active && !s.page) || p.sheets.find(s => !s.page);
+  if (!act) { act = p.sheets.find(s => s.id === p.sheet_active) || p.sheets[0]; p.page = act.page; act.page = null; }
+  for (const s of p.sheets) if (s !== act && !s.page) s.page = JSON.parse(JSON.stringify(p.page)); // a second "active" entry: give it a copy
+  p.sheet_active = act.id;
+  return p;
+}
+// Every sheet in order as { id, name, page, active }, without changing the project.
+export function sheetList(p) {
+  if (!Array.isArray(p.sheets) || !p.sheets.length) return [{ id: "sh1", name: String((p.page && p.page.name) || "Sheet 1"), page: p.page, active: true }];
+  return p.sheets.map(s => ({ id: s.id, name: s.name, page: s.page || p.page, active: !s.page }));
+}
+// The project as it would draw for one sheet (p.page replaced); used for printing every sheet.
+export const withSheet = (p, sheet) => (sheet.page === p.page ? p : { ...p, page: sheet.page });
+// A sheet name not used yet: "A3 weekly", "A3 weekly (2)"…
+function uniqueSheetName(list, base) {
+  const used = new Set(list.map(s => String(s.name || "").toLowerCase()));
+  let n = base, i = 2; while (used.has(n.toLowerCase())) n = `${base} (${i++})`;
+  return n;
+}
+// A project with one sheet keeps that sheet's name in p.page.name (when it is not "Sheet 1"); with more it is in p.sheets.
+function ensureSheets(p) {
+  if (!Array.isArray(p.sheets) || !p.sheets.length) {
+    p.sheets = [{ id: "sh1", name: String((p.page && p.page.name) || "Sheet 1"), page: null }]; p.sheet_active = "sh1";
+    if (p.page) delete p.page.name;
+  }
+  return p.sheets;
+}
+export function switchSheet(p, id) {
+  const list = ensureSheets(p), to = list.find(s => s.id === id), from = list.find(s => !s.page);
+  if (!to || to === from) return p;
+  from.page = p.page; p.page = to.page; to.page = null; p.sheet_active = to.id;
+  return p;
+}
+// New sheet after the active one, made active. from: true = a copy of the active layout, false = the default layout,
+// or a template key ("a3", "a1", "weekly") for a starter layout from PAGE_TEMPLATES (named after the template).
+export function addSheet(p, name = null, from = true) {
+  const list = ensureSheets(p), at = list.findIndex(s => !s.page), tpl = typeof from === "string";
+  const page = tpl ? templatePage(from, p) : from ? JSON.parse(JSON.stringify(p.page)) : { ...defaultPage(), paper: p.page.paper, orientation: p.page.orientation };
+  let n = list.length + 1, id = "sh" + n; while (list.some(s => s.id === id)) id = "sh" + ++n;
+  const s = { id, name: name || (uniqueSheetName(list, tpl ? templateName(from, p) : `Sheet ${list.length + 1}`)), page };
+  list.splice(at + 1, 0, s);
+  return switchSheet(p, id);
+}
+export function removeSheet(p, id) {
+  const list = p.sheets; if (!Array.isArray(list) || list.length < 2) return p;
+  const i = list.findIndex(s => s.id === id); if (i < 0) return p;
+  if (!list[i].page) switchSheet(p, list[i === 0 ? 1 : i - 1].id);
+  list.splice(list.findIndex(s => s.id === id), 1);
+  if (list.length === 1) { // back to the single-page form; the sheet keeps its name
+    const n = list[0].name; delete p.sheets; delete p.sheet_active;
+    if (n && n !== "Sheet 1") p.page.name = n; else delete p.page.name;
+  }
+  return p;
+}
+export function moveSheet(p, id, by) {
+  const list = p.sheets; if (!Array.isArray(list)) return p;
+  const i = list.findIndex(s => s.id === id), j = i + by; if (i < 0 || j < 0 || j >= list.length) return p;
+  [list[i], list[j]] = [list[j], list[i]]; return p;
+}
+
+// ------------------------------------------------------------------ time spans
+// A chart's time range: start and finish are "YYYY-MM-DD" (whole days; the finish day is drawn in full) or
+// "YYYY-MM-DDTHH:MM" (exact; lets a sheet or saved view frame a possession to the hour).
+export const hasTime = s => /T\d\d:\d\d/.test(String(s || ""));
+export const timeEndMs = f => (hasTime(f) ? parseT(f) : parseT(f) + DAY);
 
 // ------------------------------------------------------------------ sanitising
 // A project file can come from anyone. Everything that goes into the chart drawing as an attribute (colours, ids,
@@ -215,6 +275,7 @@ const IMG = /^data:image\/(png|jpe?g|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=\s]*
 export const safeColour = (v, fb = null) => { if (typeof v !== "string") return fb; if (HEX6.test(v)) return v; const m = HEX3.exec(v); return m ? `#${m[1]}${m[1]}${m[2]}${m[2]}${m[3]}${m[3]}` : fb; };
 export const safeImage = v => (typeof v === "string" && IMG.test(v) ? v : null);
 export const safeId = v => (v == null || v === "" ? v : String(v).replace(/[^\w.:-]/g, "_"));
+const TIME = /^\d{4}-\d\d-\d\d(T\d\d:\d\d)?$/;
 const num = (v, fb) => (v === "" || v == null || !Number.isFinite(+v) ? fb : +v);
 const oneOf = (v, list, fb) => (list.includes(v) ? v : fb);
 export function sanitise(p) {
@@ -252,16 +313,17 @@ export function sanitise(p) {
   for (const b of arr("bands")) { b.id = safeId(b.id); b.height = num(b.height, null); b.cut_colour = safeColour(b.cut_colour, null); b.fill_colour = safeColour(b.fill_colour, null); b.colours = (b.colours || []).map(x => safeColour(x, "#7F7F7F")); b.types = b.types ? b.types.map(safeId) : b.types; }
   for (const s of arr("side_cols")) { s.id = safeId(s.id); s.width = num(s.width, 90); s.side = oneOf(s.side, ["left", "right"], "left"); }
   for (const tr of arr("tracks")) tr.offset_px = num(tr.offset_px, 0);
-  for (const v of arr("views")) { v.id = safeId(v.id); v.ch_from = num(v.ch_from, null); v.ch_to = num(v.ch_to, null); v.ppd = num(v.ppd, null); }
+  for (const v of arr("views")) { v.id = safeId(v.id); v.ch_from = num(v.ch_from, null); v.ch_to = num(v.ch_to, null); v.ppd = num(v.ppd, null); for (const k of ["t_from", "t_to"]) v[k] = TIME.test(String(v[k] || "")) ? String(v[k]) : null; }
   p.view.compare_look = oneOf(p.view.compare_look, ["dashed", "grey", "outline"], "dashed");
   p.view.text_scale = textScale(p.view.text_scale);
   p.view.window = cleanWindow(p.view.window); p.view.current_view = safeId(p.view.current_view) || null;
   if (p.resources) { for (const s of p.resources.series || []) { s.id = safeId(s.id); s.colour = safeColour(s.colour, "#7F7F7F"); } if (p.resources.panel) p.resources.panel.width = num(p.resources.panel.width, 150); }
   if (p.header_image) { p.header_image.data = safeImage(p.header_image.data); for (const k of ["height_px", "opacity", "nat_w", "nat_h", "ch_start_m", "ch_end_m"]) p.header_image[k] = num(p.header_image[k], k === "opacity" ? 1 : null); if (!p.header_image.data) p.header_image = null; }
   if (p.brand) { p.brand.logo = safeImage(p.brand.logo); p.brand.colour = safeColour(p.brand.colour, "#18262B"); p.brand.accent = safeColour(p.brand.accent, "#C00000"); p.brand.logo_w = num(p.brand.logo_w, 0); p.brand.logo_h = num(p.brand.logo_h, 0); }
-  for (const pg of [p.page, ...(Array.isArray(p.layouts) ? p.layouts : [])]) { // every page layout, the one in use and the others
-    if (!pg || typeof pg !== "object") continue;
-    pg.id = safeId(pg.id); pg.name = String(pg.name ?? "").slice(0, 120); pg.order = num(pg.order, 0); pg.text_scale = textScale(pg.text_scale);
+  // every sheet: the one being edited (p.page) and the others in p.sheets
+  const pages = [p.page, ...(Array.isArray(p.sheets) ? p.sheets.map(s => s && s.page) : [])].filter(pg => pg && typeof pg === "object");
+  for (const pg of pages) {
+    pg.text_scale = textScale(pg.text_scale);
     pg.paper = oneOf(pg.paper, Object.keys(PAPER_MM), "A3"); pg.orientation = oneOf(pg.orientation, ["landscape", "portrait"], "landscape");
     if (pg.margins_mm && typeof pg.margins_mm === "object") for (const k of ["top", "right", "bottom", "left"]) pg.margins_mm[k] = num(pg.margins_mm[k], 10);
     if (!Array.isArray(pg.blocks)) pg.blocks = [];
@@ -324,13 +386,15 @@ export function styleClashes(styles, { overlay = OVERLAY, limit = 20 } = {}) {
 // ------------------------------------------------------------------ the window on screen (saved views)
 // Showing a saved view crops what is on screen to its stretch and dates. The crop is kept in p.view.window; the
 // project's own chainage and dates are never changed by it, so "Whole project" always gets back to the full job.
-const DATE = /^\d{4}-\d{2}-\d{2}/;
+// On screen the chart works in whole days: a view framed to the hour opens on the days that hold it (chart blocks on
+// a sheet that use the view keep the exact hours). The window's "to" day is drawn in full, like the project finish.
+const winFrom = t => (TIME.test(String(t || "")) ? String(t).slice(0, 10) : null);
+const winTo = t => (!TIME.test(String(t || "")) ? null : hasTime(t) ? fmtT(timeEndMs(t) - 60000).slice(0, 10) : String(t));
 function cleanWindow(w) {
   if (!w || typeof w !== "object") return null;
-  const o = { ch_from: num(w.ch_from, null), ch_to: num(w.ch_to, null), t_from: DATE.test(w.t_from || "") ? String(w.t_from).slice(0, 10) : null,
-    t_to: DATE.test(w.t_to || "") ? String(w.t_to).slice(0, 10) : null, orientation: oneOf(w.orientation, ["down", "up"], null) };
+  const o = { ch_from: num(w.ch_from, null), ch_to: num(w.ch_to, null), t_from: winFrom(w.t_from), t_to: winTo(w.t_to), orientation: oneOf(w.orientation, ["down", "up"], null) };
   if (!(o.ch_from != null && o.ch_to > o.ch_from)) o.ch_from = o.ch_to = null;
-  if (!(o.t_from && o.t_to && o.t_to > o.t_from)) o.t_from = o.t_to = null;
+  if (!(o.t_from && o.t_to && o.t_to >= o.t_from)) o.t_from = o.t_to = null;
   return o.ch_from == null && o.t_from == null && !o.orientation ? null : o;
 }
 // The project as it is drawn on screen: the same project, with the chainage and dates of the window in use.
@@ -338,7 +402,7 @@ export function onScreen(p) {
   const w = p && p.view && p.view.window; if (!w) return p;
   const c = w.ch_from != null && w.ch_to > w.ch_from ? { ...p.chainage, start_m: w.ch_from, end_m: w.ch_to } : p.chainage;
   const t = { ...p.time };
-  if (w.t_from && w.t_to && w.t_to > w.t_from) { t.start = w.t_from; t.finish = w.t_to; }
+  if (w.t_from && w.t_to && w.t_to >= w.t_from) { t.start = w.t_from; t.finish = w.t_to; }
   if (w.orientation) t.orientation = w.orientation;
   return { ...p, chainage: c, time: t };
 }

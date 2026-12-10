@@ -3,7 +3,7 @@
 // text notes, haul arrows and pins on the header image. Called by renderChart with its geometry G.
 import { PAPER, FONT, locSymbol } from "./render.js";
 import { DAY, DOW, tms, esc, chFmt, chLabel, chToM, lenFmt, niceDate, niceFinish, textWidth } from "./util.js";
-import { MIN_TEXT } from "./core/model.js";
+import { MIN_TEXT, timeEndMs } from "./core/model.js";
 
 const MONO = "IBM Plex Mono, Consolas, monospace";
 const HALO = `paint-order="stroke" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round"`;
@@ -347,7 +347,7 @@ export function cursorText(p, m, t, ppd) {
 // ] and [ step through the activities shown on the chart, in date order (then chainage). dir: 1 next, -1 previous.
 // With nothing selected, ] goes to the first and [ to the last. Returns an activity id, or null when there are none.
 export function stepAct(p, curId, dir = 1) {
-  const c = p.chainage, lo = Math.min(c.start_m, c.end_m), hi = Math.max(c.start_m, c.end_m), t0 = tms(p.time.start), t1 = tms(p.time.finish) + DAY;
+  const c = p.chainage, lo = Math.min(c.start_m, c.end_m), hi = Math.max(c.start_m, c.end_m), t0 = tms(p.time.start), t1 = timeEndMs(p.time.finish);
   const inView = a => Math.max(a.ch0_m, a.ch1_m) >= lo && Math.min(a.ch0_m, a.ch1_m) <= hi && tms(a.finish) >= t0 && tms(a.start) <= t1;
   const list = p.activities.filter(a => a.dataset === p.view.main_dataset && onChart(p, a) && inView(a))
     .sort((a, b) => tms(a.start) - tms(b.start) || Math.min(a.ch0_m, a.ch1_m) - Math.min(b.ch0_m, b.ch1_m) || String(a.code).localeCompare(String(b.code)));

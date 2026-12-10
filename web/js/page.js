@@ -4,7 +4,7 @@ import { rowsOf } from "./extras.js";
 import { esc, h, $, $$, download, niceDate, tms, clamp, uid, chToM, mToCh, lenFmt, DAY, MON } from "./util.js";
 import { readImage, modal } from "./dialogs.js";
 import { logoSvg, logoWidth } from "./brand.js";
-import { TEXT_SIZES, PAGE_TEMPLATES, templateName, layoutList, addLayout, switchLayout, removeLayout, uniqueLayoutName, freeSpot, nudgeBlock } from "./core/model.js";
+import { TEXT_SIZES, PAGE_TEMPLATES, templateName, freeSpot, nudgeBlock, sheetList, withSheet, switchSheet, addSheet, removeSheet, moveSheet } from "./core/model.js";
 
 export const PAPERS = { A4: [297, 210], A3: [420, 297], A2: [594, 420], A1: [841, 594], A0: [1189, 841], Letter: [279, 216], Ledger: [432, 279], "ANSI D": [864, 559] };
 const UNITS_PER_MM = 3.5; // drawing units per millimetre inside placed blocks (sets text size on paper)
@@ -153,62 +153,91 @@ export function layoutText(b, p, w, hh) {
 // ------------------------------------------------------------------ page layout view controller
 export function pageView(app) {
   const root = $("#page-view");
-  let sel = null, drag = null, zoom = 1; // zoom 1 = whole sheet fits the window
+  let sel = null, selSheet = null, drag = null, zoom = 1; // zoom 1 = whole sheet fits the window
+  // the selected block belongs to one sheet: drop it when another sheet is shown (undo, redo, another project) or it is gone
+  function checkSel() {
+    const act = app.p ? app.p.sheet_active || "sh1" : null;
+    if (act !== selSheet) { sel = null; selSheet = act; }
+    if (sel && !(app.p && app.p.page.blocks.some(b => b.id === sel))) sel = null;
+  }
   // size the sheet on screen; keep the point under the cursor (or the centre) still when zooming
+  // every sheet is drawn, one under the other, so the pages scroll like a PDF; the active sheet is the one edited
+  const activeSvg = () => $("#page-canvas .page-sheet.active > svg");
   function size(anchor) {
-    const [W, H] = paperSize(app.p.page), area = $("#page-canvas"), svg = area.querySelector("svg"); if (!svg) return;
+    const [W, H] = paperSize(app.p.page), area = $("#page-canvas"), svg = activeSvg(); if (!svg) return;
     const r0 = svg.getBoundingClientRect(), a = area.getBoundingClientRect();
     const cx = anchor ? anchor.clientX : a.left + a.width / 2, cy = anchor ? anchor.clientY : a.top + a.height / 2;
     const fx = r0.width ? (cx - r0.left) / r0.width : .5, fy = r0.height ? (cy - r0.top) / r0.height : .5;
     const fit = Math.max(0.05, Math.min((area.clientWidth - 40) / W, (area.clientHeight - 40) / H)) * zoom;
-    svg.setAttribute("width", (W * fit).toFixed(0)); svg.setAttribute("height", (H * fit).toFixed(0));
+    for (const sv of area.querySelectorAll(".page-sheet > svg")) { // each sheet at the same scale (mm to pixels)
+      const [w, hh] = sv.getAttribute("viewBox").split(" ").slice(2).map(Number);
+      sv.setAttribute("width", (w * fit).toFixed(0)); sv.setAttribute("height", (hh * fit).toFixed(0));
+    }
     if (anchor !== undefined) { const r1 = svg.getBoundingClientRect(); area.scrollLeft += r1.left + fx * r1.width - cx; area.scrollTop += r1.top + fy * r1.height - cy; }
     const st = $("#st-cursor"); if (st && app.view === "page") st.textContent = `Page zoom ${Math.round(zoom * 100)}%`;
   }
   function draw() {
-    const area = $("#page-canvas"), sl = area.scrollLeft, stp = area.scrollTop;
-    area.innerHTML = renderPage(app.p, { selected: sel });
+    checkSel();
+    const area = $("#page-canvas"), sl = area.scrollLeft, stp = area.scrollTop, list = sheetList(app.p), many = list.length > 1;
+    area.classList.toggle("many", many);
+    const tabs = `<div class="sheet-tabs" role="tablist">` + list.map((s, i) => `<button type="button" role="tab" class="sheet-tab${s.active ? " active" : ""}" data-tab="${esc(s.id)}" aria-selected="${s.active}">${i + 1}. ${esc(s.name)}</button>`).join("")
+      + `<button type="button" class="sheet-tab add" data-tab-add="1" title="New sheet: a copy of the one being edited">+</button></div>`;
+    area.innerHTML = tabs + list.map((s, i) => `<div class="page-sheet${s.active ? " active" : ""}" data-sheet="${esc(s.id)}">`
+      + (many ? `<div class="sheet-tag">${i + 1}. ${esc(s.name)}${s.active ? "" : " · click to edit"}</div>` : "")
+      // other sheets draw as printed (no guides or handles); only the active one can be edited
+      + renderPage(withSheet(app.p, s), s.active ? { selected: sel } : { forPrint: true }) + `</div>`).join("");
     size(); area.scrollLeft = sl; area.scrollTop = stp;
-    side();
+    side(); trackScroll();
+  }
+  // the tab of the sheet most in view is underlined while scrolling; the edited sheet's tab stays filled
+  function trackScroll() {
+    const area = $("#page-canvas"), top = area.getBoundingClientRect().top + 60; let best = null, bd = Infinity;
+    for (const el of area.querySelectorAll(".page-sheet")) { const r = el.getBoundingClientRect(), d = r.top <= top && r.bottom > top ? 0 : Math.abs(r.top - top); if (d < bd) { bd = d; best = el.dataset.sheet; } }
+    for (const t of area.querySelectorAll(".sheet-tab[data-tab]")) t.classList.toggle("inview", t.dataset.tab === best);
+  }
+  $("#page-canvas").addEventListener("scroll", () => requestAnimationFrame(trackScroll), { passive: true });
+  function showActive() {
+    const area = $("#page-canvas"), el = $("#page-canvas .page-sheet.active"), bar = $("#page-canvas .sheet-tabs");
+    if (el && $$("#page-canvas .page-sheet").length > 1) area.scrollTo({ top: area.scrollTop + el.getBoundingClientRect().top - area.getBoundingClientRect().top - (bar ? bar.offsetHeight : 0) - 8, behavior: "smooth" });
   }
   function zoomBy(f, e) { const z = clamp(zoom * f, 0.25, 10); if (z === zoom) return; zoom = z; size(e || null); }
   function fit() { zoom = 1; size(); }
   const say = t => { const l = $("#page-live"); if (l) l.textContent = t; const st = $("#st-cursor"); if (st) st.textContent = t; };
   const where = b => `${blockName(b)}: left ${+(b.x * 100).toFixed(1)}%, top ${+(b.y * 100).toFixed(1)}%`;
-  // ---- named layouts
-  function showLayout(id) {
-    const l = layoutList(app.p).find(x => x.id === id); if (!l || l.id === app.p.page.id) return;
-    app.commit(`Show layout ${l.name}`); switchLayout(app.p, id); sel = null; app.changed(false); draw();
+  // ---- sheets: switch, add (a copy, or a starter template), rename, move, delete. Each is one undo step.
+  const sheetName = id => (sheetList(app.p).find(s => s.id === id) || {}).name || "sheet";
+  function sheetAct(label, f, after) {
+    app.commit(label); f(); sel = null; app.changed(false); draw(); showActive(); if (after) after();
   }
-  function newLayout() {
-    const opts = [...Object.keys(PAGE_TEMPLATES).map(k => [k, templateName(k, app.p), PAGE_TEMPLATES[k].hint]),
-      ["copy", `A copy of "${app.p.page.name}"`, "The same paper, blocks and settings as the layout shown now."]];
-    const defName = k => uniqueLayoutName(app.p, k === "copy" ? `${app.p.page.name} copy` : templateName(k, app.p));
-    let pick = "a3";
-    const name = h("input", { id: "nl-name", value: defName(pick) });
-    modal({ title: "New page layout", body: box => box.append(
+  function showSheet(id) {
+    if (sheetList(app.p).find(s => s.active)?.id === id) return showActive(); // already edited: just scroll to it
+    sheetAct(`Show sheet ${sheetName(id)}`, () => switchSheet(app.p, id));
+  }
+  const addCopy = () => sheetAct("Add sheet", () => addSheet(app.p), () => say(`Added ${sheetName(app.p.sheet_active)}, a copy of the sheet before it.`));
+  function newSheet() {
+    const opts = [["copy", `A copy of "${sheetName(sheetList(app.p).find(s => s.active).id)}"`, "The same paper, blocks and settings as the sheet being edited."],
+      ...Object.keys(PAGE_TEMPLATES).map(k => [k, templateName(k, app.p), PAGE_TEMPLATES[k].hint])];
+    let pick = "copy";
+    const name = h("input", { id: "ns-name", placeholder: "Leave blank for a name from the choice above" });
+    modal({ title: "New sheet", body: box => box.append(
       h("fieldset", {}, h("legend", {}, "Start from"), ...opts.map(([k, t, hint]) => h("div", {},
-        h("label", { class: "chk" }, h("input", { type: "radio", name: "nl-from", value: k, checked: k === pick, onchange: () => {
-          if (name.value.trim() === defName(pick) || !name.value.trim()) name.value = defName(k); pick = k; } }), " " + t),
+        h("label", { class: "chk" }, h("input", { type: "radio", name: "ns-from", value: k, checked: k === pick, onchange: () => { pick = k; } }), " " + t),
         h("p", { class: "hint", style: "margin-left:22px" }, hint)))),
       lbl("Name", name)),
     buttons: [{ label: "Cancel" }, { label: "Create", primary: true, onClick: ({ close }) => {
-      app.commit("New layout"); const l = addLayout(app.p, pick === "copy" ? { copy: true, name: name.value.trim() } : { template: pick, name: name.value.trim() });
-      sel = null; close(); app.changed(false); draw(); app.toast(`Added the layout "${l.name}". It is the one shown now.`, { undo: true });
-    } }] });
-  }
-  function renameLayout() {
-    const pg = app.p.page, name = h("input", { id: "rl-name", value: pg.name || "" });
-    modal({ title: "Rename layout", body: box => box.append(lbl("Name", name)), buttons: [{ label: "Cancel" }, { label: "Save", primary: true, onClick: ({ close, setMsg }) => {
-      const v = name.value.trim(); if (!v) return setMsg("Type a name.", "err");
-      if (v !== pg.name) { app.commit("Rename layout"); pg.name = uniqueLayoutName(app.p, v, pg.id); app.changed(false); draw(); }
       close();
+      sheetAct("Add sheet", () => addSheet(app.p, name.value.trim() || null, pick === "copy" ? true : pick),
+        () => app.toast(`Added the sheet "${sheetName(app.p.sheet_active)}". It is the one being edited now.`, { undo: true }));
     } }] });
   }
-  function deleteLayout() {
-    const pg = app.p.page; if (layoutList(app.p).length < 2) return;
-    app.commit(`Delete layout ${pg.name}`); removeLayout(app.p, pg.id); sel = null; app.changed(false); draw();
-    app.toast(`Deleted the layout "${pg.name}". Now showing "${app.p.page.name}".`, { undo: true });
+  function renameSheet(id, v) {
+    const s = (app.p.sheets || []).find(x => x.id === id); v = String(v || "").trim();
+    if (!s || !v || v === s.name) return draw();
+    sheetAct(`Rename sheet ${s.name}`, () => { s.name = v.slice(0, 120); });
+  }
+  function deleteSheet(id) {
+    const n = sheetName(id); if (sheetList(app.p).length < 2) return;
+    sheetAct(`Delete sheet ${n}`, () => removeSheet(app.p, id), () => app.toast(`Deleted the sheet "${n}".`, { undo: true }));
   }
   // ---- blocks: add in the next free space, delete, and move with the keys
   function addBlock(k) {
@@ -227,7 +256,8 @@ export function pageView(app) {
   let nudge = null;
   const canvas = $("#page-canvas");
   canvas.addEventListener("keydown", e => {
-    if (!app.p || app.view !== "page" || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!app.p || app.view !== "page" || e.ctrlKey || e.metaKey || e.altKey || e.target.closest(".sheet-tabs")) return; // keys on a tab are the tab's own
+    checkSel();
     const pg = app.p.page, b = pg.blocks.find(x => x.id === sel), done = () => { e.preventDefault(); e.stopPropagation(); };
     if (e.key === "]" || e.key === "[") { // next or previous block
       if (!pg.blocks.length) return say("This sheet has no blocks.");
@@ -249,15 +279,7 @@ export function pageView(app) {
   function side() {
     const pg = app.p.page, panel = $("#page-side"); panel.innerHTML = "";
     const set = (k, v) => { app.commit(); pg[k] = v; app.changed(false); draw(); };
-    const all = layoutList(app.p), pick = selKV(all.map(l => [l.id, l.name || "Sheet"]), pg.id, id => showLayout(id));
-    pick.setAttribute("aria-label", "Layout shown");
-    panel.append(h("h3", {}, "Layout"),
-      h("div", { class: "btns" }, pick,
-        h("button", { type: "button", onclick: newLayout }, "New layout…"),
-        h("button", { type: "button", onclick: renameLayout }, "Rename…"),
-        h("button", { type: "button", class: "danger", disabled: all.length < 2, title: all.length < 2 ? "A project keeps at least one layout" : null, onclick: deleteLayout }, "Delete")),
-      h("p", { class: "hint" }, all.length > 1 ? "Each layout is its own sheet with its own paper and blocks. Print and export use the one shown."
-        : "Add a layout to keep more than one sheet, for example an A1 client issue and an A3 weekly update."));
+    sheetsPanel(panel);
     panel.append(h("h3", {}, "Page setup"),
       lbl("Paper", selEl(Object.keys(PAPERS), pg.paper, v => set("paper", v))),
       lbl("Orientation", selEl(["landscape", "portrait"], pg.orientation, v => set("orientation", v))),
@@ -319,13 +341,41 @@ export function pageView(app) {
       ...Object.keys(ADD_SIZE).map(k => h("button", { type: "button", onclick: () => addBlock(k) }, `Add ${KIND_NAMES[k].toLowerCase()}`))),
       h("p", { class: "hint" }, "A new block goes in the first free space on the sheet."));
     panel.append(h("h3", {}, "Output"), h("div", { class: "btns" },
-      h("button", { type: "button", class: "primary", onclick: () => printPage(app.p) }, "Print…"),
+      h("button", { type: "button", class: "primary", onclick: () => printPage(app.p) }, sheetList(app.p).length > 1 ? `Print all ${sheetList(app.p).length} sheets…` : "Print…"),
+      sheetList(app.p).length > 1 ? h("button", { type: "button", onclick: () => printPage(app.p, { only: "active" }) }, "Print this sheet…") : null,
       h("button", { type: "button", onclick: () => download(`${slug(app.p.name)}.svg`, renderPage(app.p, { forPrint: true }), "image/svg+xml") }, "Export SVG"),
       h("button", { type: "button", onclick: () => exportPng(app.p) }, "Export PNG")),
-      h("p", { class: "hint" }, "To make a PDF, choose Print and pick “Save as PDF” as the printer. The page size is set from this setup."));
+      h("p", { class: "hint" }, "To make a PDF, choose Print and pick “Save as PDF” as the printer: every sheet goes into the one PDF, one sheet per page. Sheets of different paper sizes print on the first sheet's size. Export SVG / PNG save the sheet shown."));
   }
-  function pt(e) { const svg = $("#page-canvas svg"), r = svg.getBoundingClientRect(), [W, H] = paperSize(app.p.page); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
+  // Sheets: several page layouts in one project, printed in order. Each sheet's chart blocks can show their own saved
+  // view, so a sheet can hold the whole programme by the week and the next one a possession by the hour.
+  function sheetsPanel(panel) {
+    const list = sheetList(app.p), cur = list.find(s => s.active), n = list.length;
+    const pick = selKV(list.map((s, i) => [s.id, `${i + 1}. ${s.name}`]), cur.id, id => showSheet(id));
+    pick.setAttribute("aria-label", "Sheet being edited");
+    panel.append(h("h3", {}, `Sheets (${n})`), lbl("Sheet shown", pick));
+    if (n > 1) panel.append(lbl("Sheet name", h("input", { value: cur.name, onchange: e => renameSheet(cur.id, e.target.value) })));
+    panel.append(h("div", { class: "btns" },
+      h("button", { type: "button", title: "A new sheet after this one, starting as a copy of this layout", onclick: addCopy }, "New sheet (copy)"),
+      h("button", { type: "button", title: "A new sheet from a copy of this one or a starter layout: A3 chart sheet, A1 client issue, weekly update", onclick: newSheet }, "New sheet from…"),
+      n > 1 ? h("button", { type: "button", onclick: () => sheetAct(`Move sheet ${cur.name} up`, () => moveSheet(app.p, cur.id, -1)), disabled: list[0].id === cur.id }, "Move up") : null,
+      n > 1 ? h("button", { type: "button", onclick: () => sheetAct(`Move sheet ${cur.name} down`, () => moveSheet(app.p, cur.id, 1)), disabled: list[n - 1].id === cur.id }, "Move down") : null,
+      n > 1 ? h("button", { type: "button", class: "danger", onclick: () => deleteSheet(cur.id) }, "Delete sheet") : null));
+    panel.append(h("p", { class: "hint" }, n > 1 ? "Each chart block can show a saved view (Chart → Saved views), so each sheet can have its own dates and timescale, down to the hour."
+      : "Add a sheet to keep more than one page in the project, for example an A1 client issue and an A3 weekly update. Print puts every sheet in one PDF."));
+  }
+  // a tab chosen with the keyboard (Enter or Space) arrives as a click with no pointer: do what a pointer press does
+  root.addEventListener("click", e => { const tab = !e.detail && e.target.closest(".sheet-tab"); if (tab) { if (tab.dataset.tabAdd) addCopy(); else showSheet(tab.dataset.tab); } });
+  function pt(e) { const svg = activeSvg(), r = svg.getBoundingClientRect(), [W, H] = paperSize(app.p.page); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
   root.addEventListener("pointerdown", e => {
+    const tab = e.target.closest(".sheet-tab");
+    if (tab) { if (tab.dataset.tabAdd) addCopy(); else showSheet(tab.dataset.tab); return; } // tabs: jump to a sheet (and edit it), or add one
+    const sh = e.target.closest(".page-sheet");
+    if (sh && !sh.classList.contains("active")) { // a click on another sheet makes it the one edited
+      const y0 = sh.getBoundingClientRect().top; app.commit(`Show sheet ${sheetName(sh.dataset.sheet)}`); switchSheet(app.p, sh.dataset.sheet); sel = null; app.changed(false); draw();
+      const nw = $(`#page-canvas .page-sheet[data-sheet="${CSS.escape(sh.dataset.sheet)}"]`); if (nw) $("#page-canvas").scrollTop += nw.getBoundingClientRect().top - y0;
+      return;
+    }
     const rs = e.target.closest("[data-resize]"), bl = e.target.closest("[data-block]");
     if (e.target.closest("#page-canvas")) canvas.focus({ preventScroll: true }); // so the arrow keys and Delete act on the sheet
     if (!rs && !bl) { if (e.target.closest("#page-canvas")) { sel = null; draw(); } return; }
@@ -340,7 +390,7 @@ export function pageView(app) {
     if (drag.mode === "move") { b.x = snap(clamp(o.x + dx, 0, 1 - b.w)); b.y = snap(clamp(o.y + dy, 0, 1 - b.h)); }
     else { b.w = snap(clamp(o.w + dx, .03, 1 - b.x)); b.h = snap(clamp(o.h + dy, .03, 1 - b.y)); }
     // move the block's drawing (or its outline when resizing) instead of redrawing the whole page on every mouse move
-    const svg = $("#page-canvas svg"), g = svg && svg.querySelector(`g[data-block="${b.id}"]`);
+    const svg = activeSvg(), g = svg && svg.querySelector(`g[data-block="${b.id}"]`);
     if (!g) return draw();
     if (drag.mode === "move") g.setAttribute("transform", `translate(${((b.x - o.x) * AW).toFixed(2)},${((b.y - o.y) * AH).toFixed(2)})`);
     else {
@@ -408,14 +458,19 @@ const selEl = (opts, v, on) => { const s = h("select", { onchange: e => on(e.tar
 const numEl = (v, on) => h("input", { type: "number", step: "any", value: v, onchange: e => { const n = parseFloat(e.target.value); if (!isNaN(n)) on(n); } });
 const slug = s => String(s).replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") || "time_chainage";
 
-export function printPage(p) {
-  const [W, H] = paperSize(p.page);
+export function printPage(p, { only = null } = {}) {
+  const sheets = sheetList(p).filter(s => only !== "active" || s.active);
+  const [W, H] = paperSize(sheets[0].page);
   let st = $("#print-page-size");
   if (!st) { st = h("style", { id: "print-page-size" }); document.head.append(st); }
   st.textContent = `@page { size: ${W}mm ${H}mm; margin: 0; }`;
   const pr = $("#print-root");
-  pr.innerHTML = renderPage(p, { forPrint: true });
+  pr.innerHTML = printSheets(p, sheets);
   window.print();
+}
+// Every sheet as its own page, in order (one SVG per sheet, a page break after each).
+export function printSheets(p, sheets = sheetList(p)) {
+  return sheets.map(s => `<div class="print-sheet">${renderPage(withSheet(p, s), { forPrint: true })}</div>`).join("");
 }
 
 export async function exportPng(p, dpi = 200) {
@@ -436,7 +491,8 @@ export async function exportPng(p, dpi = 200) {
 export function chartProject(p, b) {
   if (b.ch_from == null && b.ch_to == null && !b.dataset && !b.no_bands && !b.no_side && !b.view_id) return p;
   const v = b.view_id ? (p.views || []).find(x => x.id === b.view_id) : null;
-  if (v) p = { ...p, time: { ...p.time, start: (v.t_from || p.time.start).slice(0, 10), finish: (v.t_to || p.time.finish).slice(0, 10), orientation: v.orientation || p.time.orientation },
+  // a view framed to the hour ("…T04:30") keeps its hours here, so each sheet can have its own timescale
+  if (v) p = { ...p, time: { ...p.time, start: v.t_from || p.time.start, finish: v.t_to || p.time.finish, orientation: v.orientation || p.time.orientation },
     view: { ...p.view, hidden_styles: v.hidden_styles || [] } };
   let c = v ? { ...p.chainage, start_m: v.ch_from ?? p.chainage.start_m, end_m: v.ch_to ?? p.chainage.end_m }
     : { ...p.chainage, start_m: b.ch_from ?? p.chainage.start_m, end_m: b.ch_to ?? p.chainage.end_m };
